@@ -1,47 +1,327 @@
 package com.softjuarez.misrutas
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.softjuarez.misrutas.ui.dialogs.AddWaypointDialog
+import com.softjuarez.misrutas.ui.dialogs.MapLayerAndSettingsSheet
+import com.softjuarez.misrutas.ui.dialogs.RouteDetailSheet
+import com.softjuarez.misrutas.ui.dialogs.SaveDraftDialog
+import com.softjuarez.misrutas.ui.explore.MexicoExploreScreen
+import com.softjuarez.misrutas.ui.map.MapScreen
+import com.softjuarez.misrutas.ui.routes.MyRoutesScreen
 import com.softjuarez.misrutas.ui.theme.MisRutasTheme
+import com.softjuarez.misrutas.viewmodel.MainTab
+import com.softjuarez.misrutas.viewmodel.MisRutasViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MisRutasTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "Android",
-                        modifier = Modifier.padding(innerPadding)
-                    )
-                }
-            }
+            MisRutasApp()
         }
     }
 }
 
 @Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
+fun MisRutasApp(
+    viewModel: MisRutasViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val recordingState by viewModel.recordingState.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showLayersAndSettings by remember { mutableStateOf(false) }
+
+    var hasLocationPermission by remember {
+        mutableStateOf(checkLocationPermission(context))
+    }
+    var pendingActionAfterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = (result[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
+            (result[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
+        hasLocationPermission = granted || checkLocationPermission(context)
+        if (hasLocationPermission) {
+            pendingActionAfterPermission?.invoke()
+        } else {
+            viewModel.showMessage("Se requiere permiso de ubicación para usar el GPS en senderos")
+        }
+        pendingActionAfterPermission = null
+    }
+
+    val gpxImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importGpxUri(context, uri)
+        }
+    }
+
+    fun runWithLocationPermission(requestNotificationToo: Boolean = false, action: () -> Unit) {
+        if (checkLocationPermission(context)) {
+            hasLocationPermission = true
+            action()
+        } else {
+            pendingActionAfterPermission = action
+            val perms = buildList {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                if (requestNotificationToo) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            permissionLauncher.launch(perms.toTypedArray())
+        }
+    }
+
+    fun moveToCurrentDeviceLocation() {
+        val recLoc = recordingState.currentLocation
+        if (recLoc != null) {
+            viewModel.centerOnLocation(recLoc.latitude, recLoc.longitude)
+            return
+        }
+        val last = getLastKnownLocation(context)
+        if (last != null) {
+            viewModel.centerOnLocation(last.first, last.second)
+        } else {
+            viewModel.showMessage("Buscando señal GPS… asegúrate de tener la ubicación encendida")
+        }
+    }
+
+    LaunchedEffect(uiState.snackbarMessage) {
+        val msg = uiState.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.consumeSnackbar()
+    }
+
+    MisRutasTheme(
+        themeMode = uiState.preferences.themeMode,
+        dynamicColor = uiState.preferences.dynamicColor
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = uiState.currentTab == MainTab.MAP,
+                        onClick = { viewModel.selectTab(MainTab.MAP) },
+                        icon = { Icon(Icons.Rounded.Map, contentDescription = null) },
+                        label = { Text(MainTab.MAP.label) }
+                    )
+                    NavigationBarItem(
+                        selected = uiState.currentTab == MainTab.MY_ROUTES,
+                        onClick = { viewModel.selectTab(MainTab.MY_ROUTES) },
+                        icon = { Icon(Icons.Rounded.Bookmark, contentDescription = null) },
+                        label = { Text(MainTab.MY_ROUTES.label) }
+                    )
+                    NavigationBarItem(
+                        selected = uiState.currentTab == MainTab.MEXICO,
+                        onClick = { viewModel.selectTab(MainTab.MEXICO) },
+                        icon = { Icon(Icons.Rounded.Explore, contentDescription = null) },
+                        label = { Text(MainTab.MEXICO.label) }
+                    )
+                }
+            }
+        ) { innerPadding ->
+            when (uiState.currentTab) {
+                MainTab.MAP -> {
+                    MapScreen(
+                        uiState = uiState,
+                        recordingState = recordingState,
+                        hasLocationPermission = hasLocationPermission,
+                        onMapTap = viewModel::onMapTapped,
+                        onCameraCommandConsumed = viewModel::consumeCameraCommand,
+                        onSearchActiveChange = viewModel::setSearchActive,
+                        onSearchQueryChange = viewModel::updateSearchQuery,
+                        onSearchSubmit = viewModel::performMexicoSearch,
+                        onSelectSearchPlace = viewModel::selectMexicoPlace,
+                        onClearSearchPin = viewModel::clearSearchedPin,
+                        onOpenLayersSheet = {
+                            viewModel.refreshCacheSize()
+                            showLayersAndSettings = true
+                        },
+                        onRequestMyLocation = {
+                            runWithLocationPermission { moveToCurrentDeviceLocation() }
+                        },
+                        onCenterMexico = viewModel::centerOnMexico,
+                        onStartGpsRecording = {
+                            runWithLocationPermission(requestNotificationToo = true) {
+                                viewModel.startGpsRecording(context)
+                                moveToCurrentDeviceLocation()
+                            }
+                        },
+                        onTogglePauseGps = { viewModel.togglePauseGpsRecording(context) },
+                        onStopGpsRecording = { viewModel.requestStopGpsRecording(context) },
+                        onDiscardGpsRecording = { viewModel.discardGpsRecording(context) },
+                        onAddWaypoint = { viewModel.openAddWaypointDialog() },
+                        onStartManualDraw = viewModel::startManualDrawing,
+                        onUndoManualPoint = viewModel::undoManualPoint,
+                        onClearManualDraw = viewModel::clearManualDrawing,
+                        onCancelManualDraw = viewModel::cancelManualDrawing,
+                        onFinishManualDraw = viewModel::finishManualDrawing,
+                        onFollowRoute = { viewModel.setGuidedRoute(it) },
+                        onStopGuidedRoute = { viewModel.setGuidedRoute(null) },
+                        onOpenRouteDetail = viewModel::openRouteDetail,
+                        onCloseViewedRoute = viewModel::closeViewedRoute,
+                        modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+                    )
+                }
+
+                MainTab.MY_ROUTES -> {
+                    MyRoutesScreen(
+                        routes = uiState.savedRoutes,
+                        onImportGpx = {
+                            gpxImportLauncher.launch(
+                                arrayOf(
+                                    "application/gpx+xml",
+                                    "application/xml",
+                                    "text/xml",
+                                    "application/octet-stream",
+                                    "*/*"
+                                )
+                            )
+                        },
+                        onOpenRouteDetail = viewModel::openRouteDetail,
+                        onViewRouteOnMap = viewModel::viewRouteOnMap,
+                        onShareRouteGpx = { viewModel.shareRouteAsGpx(context, it) },
+                        onStartGpsRecording = {
+                            runWithLocationPermission(requestNotificationToo = true) {
+                                viewModel.startGpsRecording(context)
+                                moveToCurrentDeviceLocation()
+                            }
+                        },
+                        onStartManualDraw = viewModel::startManualDrawing,
+                        modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+                    )
+                }
+
+                MainTab.MEXICO -> {
+                    MexicoExploreScreen(
+                        catalogRoutes = uiState.catalogRoutes,
+                        onOpenRouteDetail = viewModel::openRouteDetail,
+                        onViewRouteOnMap = viewModel::viewRouteOnMap,
+                        onSaveCatalogCopy = viewModel::saveCatalogCopy,
+                        onOpenSettings = {
+                            viewModel.refreshCacheSize()
+                            showLayersAndSettings = true
+                        },
+                        modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+                    )
+                }
+            }
+        }
+
+        // Diálogo para guardar ruta nueva (GPS o trazada manualmente)
+        uiState.pendingDraft?.let { draft ->
+            SaveDraftDialog(
+                draft = draft,
+                onDismiss = viewModel::dismissSaveDraft,
+                onConfirm = viewModel::confirmSaveDraft
+            )
+        }
+
+        // Diálogo para agregar punto de interés (Waypoint)
+        if (uiState.pendingWaypointCoords != null) {
+            AddWaypointDialog(
+                onDismiss = viewModel::dismissWaypointDialog,
+                onConfirm = viewModel::confirmAddWaypoint
+            )
+        }
+
+        // Hoja de detalles completos de una ruta + perfil de elevación + GPX
+        uiState.detailRoute?.let { route ->
+            val isSaved = uiState.savedRoutes.any { it.id == route.id }
+            RouteDetailSheet(
+                route = route,
+                isUserSaved = isSaved,
+                onDismiss = viewModel::closeRouteDetail,
+                onViewOnMap = { viewModel.viewRouteOnMap(route) },
+                onFollowRoute = {
+                    viewModel.closeRouteDetail()
+                    viewModel.setGuidedRoute(route)
+                },
+                onShareGpx = { viewModel.shareRouteAsGpx(context, route) },
+                onSaveCatalogCopy = {
+                    viewModel.saveCatalogCopy(route)
+                    viewModel.closeRouteDetail()
+                },
+                onEditRoute = { newName, newState, newDiff, newNotes ->
+                    viewModel.updateRouteMetadata(route.id, newName, newState, newDiff, newNotes)
+                },
+                onDeleteRoute = { viewModel.deleteRoute(route.id) }
+            )
+        }
+
+        // Hoja de capas Open Source, Material You y caché offline
+        if (showLayersAndSettings) {
+            MapLayerAndSettingsSheet(
+                preferences = uiState.preferences,
+                tileCacheSizeBytes = uiState.tileCacheSizeBytes,
+                onDismiss = { showLayersAndSettings = false },
+                onSelectMapLayer = viewModel::setMapLayer,
+                onToggleDynamicColor = viewModel::setDynamicColor,
+                onSelectThemeMode = viewModel::setThemeMode,
+                onClearTileCache = viewModel::clearMapCache
+            )
+        }
+    }
 }
 
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    MisRutasTheme {
-        Greeting("Android")
-    }
+private fun checkLocationPermission(context: Context): Boolean {
+    val fine = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.ACCESS_FINE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+    val coarse = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.ACCESS_COARSE_LOCATION
+    ) == PackageManager.PERMISSION_GRANTED
+    return fine || coarse
+}
+
+private fun getLastKnownLocation(context: Context): Pair<Double, Double>? {
+    if (!checkLocationPermission(context)) return null
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+    return runCatching {
+        val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        if (loc != null) loc.latitude to loc.longitude else null
+    }.getOrNull()
 }

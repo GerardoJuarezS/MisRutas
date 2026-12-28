@@ -1,6 +1,5 @@
 package com.softjuarez.misrutas.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -12,40 +11,76 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = PinePrimaryDark,
+    onPrimary = OnPinePrimaryDark,
+    primaryContainer = PineContainerDark,
+    onPrimaryContainer = OnPineContainerDark,
+    secondary = EarthSecondaryDark,
+    onSecondary = OnEarthSecondaryDark,
+    secondaryContainer = EarthContainerDark,
+    onSecondaryContainer = OnEarthContainerDark,
+    tertiary = TerracottaTertiaryDark,
+    onTertiary = OnTerracottaTertiaryDark,
+    tertiaryContainer = TerracottaContainerDark,
+    onTertiaryContainer = OnTerracottaContainerDark,
+    background = SurfaceDark,
+    onBackground = OnSurfaceDark,
+    surface = SurfaceDark,
+    onSurface = OnSurfaceDark,
+    surfaceVariant = SurfaceContainerHighDark,
+    onSurfaceVariant = OnSurfaceVariantDark,
+    surfaceContainer = SurfaceContainerDark,
+    surfaceContainerHigh = SurfaceContainerHighDark,
+    outline = OutlineDark
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+    primary = PinePrimaryLight,
+    onPrimary = OnPinePrimaryLight,
+    primaryContainer = PineContainerLight,
+    onPrimaryContainer = OnPineContainerLight,
+    secondary = EarthSecondaryLight,
+    onSecondary = OnEarthSecondaryLight,
+    secondaryContainer = EarthContainerLight,
+    onSecondaryContainer = OnEarthContainerLight,
+    tertiary = TerracottaTertiaryLight,
+    onTertiary = OnTerracottaTertiaryLight,
+    tertiaryContainer = TerracottaContainerLight,
+    onTertiaryContainer = OnTerracottaContainerLight,
+    background = SurfaceLight,
+    onBackground = OnSurfaceLight,
+    surface = SurfaceLight,
+    onSurface = OnSurfaceLight,
+    surfaceVariant = SurfaceContainerHighLight,
+    onSurfaceVariant = OnSurfaceVariantLight,
+    surfaceContainer = SurfaceContainerLight,
+    surfaceContainerHigh = SurfaceContainerHighLight,
+    outline = OutlineLight
 )
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("Automático"),
+    LIGHT("Claro"),
+    DARK("Oscuro")
+}
 
 @Composable
 fun MisRutasTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val darkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }

@@ -1,0 +1,817 @@
+package com.softjuarez.misrutas.ui.map
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.softjuarez.misrutas.data.GeoMath
+import com.softjuarez.misrutas.data.TrailRoute
+import com.softjuarez.misrutas.location.LiveRecordingState
+import com.softjuarez.misrutas.network.MexicoPlaceResult
+import com.softjuarez.misrutas.ui.components.DifficultyBadge
+import com.softjuarez.misrutas.viewmodel.ManualDrawingState
+import com.softjuarez.misrutas.viewmodel.MisRutasUiState
+
+@Composable
+fun MapScreen(
+    uiState: MisRutasUiState,
+    recordingState: LiveRecordingState,
+    hasLocationPermission: Boolean,
+    onMapTap: (Double, Double) -> Unit,
+    onCameraCommandConsumed: () -> Unit,
+    onSearchActiveChange: (Boolean) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onSearchSubmit: () -> Unit,
+    onSelectSearchPlace: (MexicoPlaceResult) -> Unit,
+    onClearSearchPin: () -> Unit,
+    onOpenLayersSheet: () -> Unit,
+    onRequestMyLocation: () -> Unit,
+    onCenterMexico: () -> Unit,
+    onStartGpsRecording: () -> Unit,
+    onTogglePauseGps: () -> Unit,
+    onStopGpsRecording: () -> Unit,
+    onDiscardGpsRecording: () -> Unit,
+    onAddWaypoint: () -> Unit,
+    onStartManualDraw: () -> Unit,
+    onUndoManualPoint: () -> Unit,
+    onClearManualDraw: () -> Unit,
+    onCancelManualDraw: () -> Unit,
+    onFinishManualDraw: () -> Unit,
+    onFollowRoute: (TrailRoute) -> Unit,
+    onStopGuidedRoute: () -> Unit,
+    onOpenRouteDetail: (TrailRoute) -> Unit,
+    onCloseViewedRoute: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Mapa Open Source a pantalla completa (OpenTopoMap / OpenStreetMap / CyclOSM)
+        OsmTrailMapView(
+            mapLayer = uiState.preferences.mapLayer,
+            hasLocationPermission = hasLocationPermission,
+            recordingPoints = recordingState.points,
+            recordingWaypoints = recordingState.waypoints,
+            manualPoints = uiState.manualDrawing.points,
+            manualWaypoints = uiState.manualDrawing.waypoints,
+            isManualDrawing = uiState.manualDrawing.isActive,
+            viewedRoute = uiState.viewedRoute,
+            guidedRoute = uiState.guidedRoute,
+            searchedPin = uiState.searchedPin,
+            cameraCommand = uiState.cameraCommand,
+            onCameraCommandConsumed = onCameraCommandConsumed,
+            onMapTap = onMapTap,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Barra flotante superior: Buscador en México + banner de guía si está activo
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            MexicoSearchOverlay(
+                query = uiState.searchQuery,
+                isActive = uiState.isSearchActive,
+                isSearching = uiState.isSearching,
+                results = uiState.searchResults,
+                hasPin = uiState.searchedPin != null,
+                onActiveChange = onSearchActiveChange,
+                onQueryChange = onSearchQueryChange,
+                onSearch = {
+                    keyboard?.hide()
+                    onSearchSubmit()
+                },
+                onSelectPlace = {
+                    keyboard?.hide()
+                    onSelectSearchPlace(it)
+                },
+                onClearPin = onClearSearchPin
+            )
+
+            // Banner de ruta guía activa
+            AnimatedVisibility(visible = uiState.guidedRoute != null) {
+                uiState.guidedRoute?.let { guided ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Navigation,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Siguiendo: ${guided.name}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            IconButton(
+                                onClick = onStopGuidedRoute,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Quitar guía",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Controles flotantes del lado derecho (Capas, Mi Ubicación, Centrar México)
+        AnimatedVisibility(
+            visible = !uiState.isSearchActive,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 14.dp)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                SmallFloatingActionButton(
+                    onClick = onOpenLayersSheet,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.Layers, contentDescription = "Capas de mapa")
+                }
+                SmallFloatingActionButton(
+                    onClick = onRequestMyLocation,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.MyLocation, contentDescription = "Mi ubicación")
+                }
+                SmallFloatingActionButton(
+                    onClick = onCenterMexico,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.Public, contentDescription = "Centrar en México")
+                }
+            }
+        }
+
+        // Panel inferior contextual (Grabando / Trazando / Vista de ruta / Botones de inicio)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Atribución obligatoria y orgullosa de mapas Open Source
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+                modifier = Modifier.align(Alignment.Start)
+            ) {
+                Text(
+                    text = uiState.preferences.mapLayer.attribution,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                )
+            }
+
+            when {
+                recordingState.isRecording -> {
+                    LiveRecordingDock(
+                        state = recordingState,
+                        onTogglePause = onTogglePauseGps,
+                        onAddWaypoint = onAddWaypoint,
+                        onStopAndSave = onStopGpsRecording,
+                        onDiscard = onDiscardGpsRecording
+                    )
+                }
+
+                uiState.manualDrawing.isActive -> {
+                    ManualDrawingDock(
+                        state = uiState.manualDrawing,
+                        onUndo = onUndoManualPoint,
+                        onAddWaypoint = onAddWaypoint,
+                        onClear = onClearManualDraw,
+                        onCancel = onCancelManualDraw,
+                        onFinish = onFinishManualDraw
+                    )
+                }
+
+                uiState.viewedRoute != null -> {
+                    ViewedRoutePreviewCard(
+                        route = uiState.viewedRoute,
+                        onFollow = { onFollowRoute(uiState.viewedRoute) },
+                        onDetails = { onOpenRouteDetail(uiState.viewedRoute) },
+                        onClose = onCloseViewedRoute
+                    )
+                }
+
+                else -> {
+                    IdleActionDock(
+                        onStartGps = onStartGpsRecording,
+                        onStartManual = onStartManualDraw
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MexicoSearchOverlay(
+    query: String,
+    isActive: Boolean,
+    isSearching: Boolean,
+    results: List<MexicoPlaceResult>,
+    hasPin: Boolean,
+    onActiveChange: (Boolean) -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onSelectPlace: (MexicoPlaceResult) -> Unit,
+    onClearPin: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = {
+                    if (isActive) onActiveChange(false) else onActiveChange(true)
+                }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Buscar en México",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                TextField(
+                    value = query,
+                    onValueChange = {
+                        if (!isActive) onActiveChange(true)
+                        onQueryChange(it)
+                    },
+                    placeholder = {
+                        Text(
+                            text = "Buscar cerro, parque o ciudad en México…",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    singleLine = true,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onActiveChange(true) }
+                )
+                if (isSearching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(end = 12.dp)
+                            .size(20.dp),
+                        strokeWidth = 2.5.dp
+                    )
+                } else if (query.isNotEmpty() || isActive || hasPin) {
+                    IconButton(onClick = {
+                        if (query.isNotEmpty() || hasPin) {
+                            onClearPin()
+                            onActiveChange(false)
+                        } else {
+                            onActiveChange(false)
+                        }
+                    }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = isActive) {
+                Column {
+                    HorizontalDivider()
+                    if (query.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSearch() }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Buscar \"$query\" en OpenStreetMap México",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+
+                    if (results.isEmpty() && !isSearching) {
+                        Text(
+                            text = "Sin resultados en México. Intenta con el nombre de un municipio o parque nacional.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                        ) {
+                            items(results) { place ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectPlace(place) }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Place,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = place.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = place.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IdleActionDock(
+    onStartGps: () -> Unit,
+    onStartManual: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ExtendedFloatingActionButton(
+            onClick = onStartGps,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shape = RoundedCornerShape(22.dp),
+            icon = { Icon(Icons.Rounded.FiberManualRecord, contentDescription = null) },
+            text = { Text("Grabar GPS", fontWeight = FontWeight.SemiBold) },
+            modifier = Modifier.weight(1f)
+        )
+        ExtendedFloatingActionButton(
+            onClick = onStartManual,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            shape = RoundedCornerShape(22.dp),
+            icon = { Icon(Icons.Rounded.Draw, contentDescription = null) },
+            text = { Text("Trazar mapa", fontWeight = FontWeight.SemiBold) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun LiveRecordingDock(
+    state: LiveRecordingState,
+    onTogglePause: () -> Unit,
+    onAddWaypoint: () -> Unit,
+    onStopAndSave: () -> Unit,
+    onDiscard: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (state.isPaused) {
+                            MaterialTheme.colorScheme.outline
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                        modifier = Modifier.size(10.dp)
+                    ) {}
+                    Text(
+                        text = if (state.isPaused) "Grabación en pausa" else "Grabando sendero GPS",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = state.accuracyMeters?.let { "GPS ±${it.toInt()} m" } ?: "Buscando señal…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TelemetryColumn("Distancia", GeoMath.formatDistance(state.distanceMeters))
+                TelemetryColumn("Tiempo", GeoMath.formatDuration(state.elapsedMillis))
+                TelemetryColumn("Altitud", GeoMath.formatAltitude(state.currentAltitudeMeters))
+                TelemetryColumn("Desnivel +", GeoMath.formatElevationGain(state.elevationGainMeters))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalButton(
+                    onClick = onTogglePause,
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (state.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (state.isPaused) "Reanudar" else "Pausar")
+                }
+
+                FilledTonalIconButton(
+                    onClick = onAddWaypoint,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.AddLocationAlt, contentDescription = "Marcar punto")
+                }
+
+                Button(
+                    onClick = onStopAndSave,
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Guardar")
+                }
+
+                IconButton(onClick = onDiscard) {
+                    Icon(
+                        Icons.Rounded.DeleteOutline,
+                        contentDescription = "Descartar grabación",
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManualDrawingDock(
+    state: ManualDrawingState,
+    onUndo: () -> Unit,
+    onAddWaypoint: () -> Unit,
+    onClear: () -> Unit,
+    onCancel: () -> Unit,
+    onFinish: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Trazar sendero en el mapa",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Toca el mapa para ir marcando tu recorrido",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onCancel) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Cancelar trazado")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TelemetryColumn("Distancia", GeoMath.formatDistance(state.distanceMeters))
+                TelemetryColumn("Puntos", "${state.points.size}")
+                TelemetryColumn("Referencias", "${state.waypoints.size}")
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onUndo,
+                    enabled = state.points.isNotEmpty(),
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Deshacer")
+                }
+
+                FilledTonalIconButton(
+                    onClick = onAddWaypoint,
+                    enabled = state.points.isNotEmpty(),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.AddLocationAlt, contentDescription = "Agregar referencia")
+                }
+
+                IconButton(
+                    onClick = onClear,
+                    enabled = state.points.isNotEmpty()
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Limpiar trazo")
+                }
+
+                Button(
+                    onClick = onFinish,
+                    enabled = state.points.size >= 2,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Guardar")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewedRoutePreviewCard(
+    route: TrailRoute,
+    onFollow: () -> Unit,
+    onDetails: () -> Unit,
+    onClose: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DifficultyBadge(difficulty = route.difficulty)
+                        Text(
+                            text = route.stateMexico,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = route.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar vista previa")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                TelemetryColumn("Distancia", GeoMath.formatDistance(route.distanceMeters))
+                TelemetryColumn("Desnivel +", GeoMath.formatElevationGain(route.elevationGainMeters))
+                TelemetryColumn("Altitud máx.", GeoMath.formatAltitude(route.maxAltitudeMeters))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onFollow,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Seguir ruta")
+                }
+                FilledTonalButton(
+                    onClick = onDetails,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Detalles / GPX")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryColumn(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.Start) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}

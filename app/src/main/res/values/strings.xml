@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Mis Rutas</string>
+    <string name="recording_channel_name">Grabación de senderos</string>
+    <string name="recording_channel_desc">Notificación activa mientras grabas tu ruta GPS</string>
 </resources>
