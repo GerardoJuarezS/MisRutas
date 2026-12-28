@@ -14,7 +14,11 @@ data class AppPreferences(
     val dynamicColor: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val mapLayer: MapLayerType = MapLayerType.OPEN_TOPO_MAP,
-    val routeAvatar: RouteAvatar = RouteAvatar.HIKER
+    val routeAvatar: RouteAvatar = RouteAvatar.HIKER,
+    val emergencyContactName: String = "",
+    val emergencyContactPhone: String = "",
+    val offTrackAlertEnabled: Boolean = true,
+    val offTrackThresholdMeters: Int = 50
 )
 
 class TrailRepository(private val context: Context) {
@@ -31,7 +35,20 @@ class TrailRepository(private val context: Context) {
         val themeMode = ThemeMode.entries.firstOrNull { it.name == modeName } ?: ThemeMode.SYSTEM
         val mapLayer = MapLayerType.fromId(prefs.getString("map_layer", MapLayerType.OPEN_TOPO_MAP.id))
         val avatar = RouteAvatar.fromId(prefs.getString("route_avatar", RouteAvatar.HIKER.id))
-        return AppPreferences(dynamic, themeMode, mapLayer, avatar)
+        val contactName = prefs.getString("emergency_contact_name", "").orEmpty()
+        val contactPhone = prefs.getString("emergency_contact_phone", "").orEmpty()
+        val offTrackEnabled = prefs.getBoolean("off_track_alert_enabled", true)
+        val offTrackThreshold = prefs.getInt("off_track_threshold_m", 50)
+        return AppPreferences(
+            dynamicColor = dynamic,
+            themeMode = themeMode,
+            mapLayer = mapLayer,
+            routeAvatar = avatar,
+            emergencyContactName = contactName,
+            emergencyContactPhone = contactPhone,
+            offTrackAlertEnabled = offTrackEnabled,
+            offTrackThresholdMeters = offTrackThreshold
+        )
     }
 
     fun savePreferences(appPrefs: AppPreferences) {
@@ -40,6 +57,10 @@ class TrailRepository(private val context: Context) {
             .putString("theme_mode", appPrefs.themeMode.name)
             .putString("map_layer", appPrefs.mapLayer.id)
             .putString("route_avatar", appPrefs.routeAvatar.id)
+            .putString("emergency_contact_name", appPrefs.emergencyContactName)
+            .putString("emergency_contact_phone", appPrefs.emergencyContactPhone)
+            .putBoolean("off_track_alert_enabled", appPrefs.offTrackAlertEnabled)
+            .putInt("off_track_threshold_m", appPrefs.offTrackThresholdMeters)
             .apply()
     }
 

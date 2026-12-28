@@ -42,6 +42,7 @@ import com.softjuarez.misrutas.ui.dialogs.SaveDraftDialog
 import com.softjuarez.misrutas.ui.explore.MexicoExploreScreen
 import com.softjuarez.misrutas.ui.map.MapScreen
 import com.softjuarez.misrutas.ui.routes.MyRoutesScreen
+import com.softjuarez.misrutas.ui.safety.MountainSafetySheet
 import com.softjuarez.misrutas.ui.theme.MisRutasTheme
 import com.softjuarez.misrutas.ui.video.RouteVideoStudioSheet
 import com.softjuarez.misrutas.viewmodel.MainTab
@@ -64,9 +65,11 @@ fun MisRutasApp(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val recordingState by viewModel.recordingState.collectAsStateWithLifecycle()
+    val safetyState by viewModel.safetyState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showLayersAndSettings by remember { mutableStateOf(false) }
+    var showSafetySheet by remember { mutableStateOf(false) }
 
     var hasLocationPermission by remember {
         mutableStateOf(checkLocationPermission(context))
@@ -178,6 +181,7 @@ fun MisRutasApp(
                     MapScreen(
                         uiState = uiState,
                         recordingState = recordingState,
+                        safetyState = safetyState,
                         hasLocationPermission = hasLocationPermission,
                         onMapTap = viewModel::onMapTapped,
                         onCameraCommandConsumed = viewModel::consumeCameraCommand,
@@ -189,6 +193,10 @@ fun MisRutasApp(
                         onOpenLayersSheet = {
                             viewModel.refreshCacheSize()
                             showLayersAndSettings = true
+                        },
+                        onOpenSafetySheet = {
+                            viewModel.refreshDeviceLocationForSafety(context)
+                            showSafetySheet = true
                         },
                         onRequestMyLocation = {
                             runWithLocationPermission { moveToCurrentDeviceLocation() }
@@ -329,6 +337,24 @@ fun MisRutasApp(
                 onClearGeneratedVideo = viewModel::clearGeneratedVideoPreview,
                 onSaveToGallery = { viewModel.saveGeneratedVideoToGallery(context) },
                 onShareVideo = { viewModel.shareGeneratedVideo(context) }
+            )
+        }
+
+        // Hoja de Modo Montaña y Seguridad (SOS, Backtrack, Off-Track, Luz Solar, Barómetro)
+        if (showSafetySheet) {
+            val activeName = uiState.guidedRoute?.name ?: uiState.viewedRoute?.name
+            MountainSafetySheet(
+                safetyState = safetyState,
+                preferences = uiState.preferences,
+                activeRouteName = activeName,
+                onDismiss = { showSafetySheet = false },
+                onToggleSosTorch = viewModel::toggleSosTorch,
+                onToggleWhistle = viewModel::toggleEmergencyWhistle,
+                onToggleBacktrack = { viewModel.toggleBacktrack(context) },
+                onSaveEmergencyContact = viewModel::updateEmergencyContact,
+                onSetOffTrackEnabled = viewModel::setOffTrackAlertEnabled,
+                onSetOffTrackThreshold = viewModel::setOffTrackThresholdMeters,
+                onMessage = viewModel::showMessage
             )
         }
 

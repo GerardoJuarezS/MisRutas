@@ -3,6 +3,7 @@ package com.softjuarez.misrutas.ui.map
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -210,6 +211,7 @@ fun OsmTrailMapView(
     isManualDrawing: Boolean,
     viewedRoute: TrailRoute?,
     guidedRoute: TrailRoute?,
+    backtrackLine: Pair<TrackPoint, TrackPoint>?,
     searchedPin: MexicoPlaceResult?,
     cameraCommand: MapCameraCommand?,
     onCameraCommandConsumed: () -> Unit,
@@ -504,7 +506,32 @@ fun OsmTrailMapView(
                 addWaypointMarkers(view, context, manualWaypoints, primaryColor)
             }
 
-            // 5. Pin de búsqueda en México
+            // 5. Línea guía de Backtrack / Regreso seguro al inicio
+            if (backtrackLine != null) {
+                val (fromPt, toPt) = backtrackLine
+                val btLine = Polyline(view).apply {
+                    setPoints(
+                        listOf(
+                            GeoPoint(fromPt.latitude, fromPt.longitude),
+                            GeoPoint(toPt.latitude, toPt.longitude)
+                        )
+                    )
+                    outlinePaint.color = AndroidColor.rgb(255, 143, 0)
+                    outlinePaint.strokeWidth = 10f
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.pathEffect = DashPathEffect(floatArrayOf(26f, 16f), 0f)
+                }
+                view.overlays.add(btLine)
+                val targetPin = Marker(view).apply {
+                    position = GeoPoint(toPt.latitude, toPt.longitude)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    title = "Punto de retorno (Backtrack)"
+                    icon = createPinDrawable(context, AndroidColor.rgb(255, 143, 0), radiusPx = 18)
+                }
+                view.overlays.add(targetPin)
+            }
+
+            // 6. Pin de búsqueda en México
             if (searchedPin != null) {
                 val pin = Marker(view).apply {
                     position = GeoPoint(searchedPin.latitude, searchedPin.longitude)

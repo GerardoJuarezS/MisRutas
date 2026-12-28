@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Movie
@@ -43,6 +44,9 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.UTurnLeft
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,18 +76,23 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.softjuarez.misrutas.data.GeoMath
+import com.softjuarez.misrutas.data.TrackPoint
 import com.softjuarez.misrutas.data.TrailRoute
 import com.softjuarez.misrutas.location.LiveRecordingState
 import com.softjuarez.misrutas.network.MexicoPlaceResult
+import com.softjuarez.misrutas.safety.MountainMath
+import com.softjuarez.misrutas.safety.StormAlertLevel
 import com.softjuarez.misrutas.ui.components.DifficultyBadge
 import com.softjuarez.misrutas.ui.components.FuturisticAltimeterHud
 import com.softjuarez.misrutas.viewmodel.ManualDrawingState
 import com.softjuarez.misrutas.viewmodel.MisRutasUiState
+import com.softjuarez.misrutas.viewmodel.MountainSafetyUiState
 
 @Composable
 fun MapScreen(
     uiState: MisRutasUiState,
     recordingState: LiveRecordingState,
+    safetyState: MountainSafetyUiState,
     hasLocationPermission: Boolean,
     onMapTap: (Double, Double) -> Unit,
     onCameraCommandConsumed: () -> Unit,
@@ -93,6 +102,7 @@ fun MapScreen(
     onSelectSearchPlace: (MexicoPlaceResult) -> Unit,
     onClearSearchPin: () -> Unit,
     onOpenLayersSheet: () -> Unit,
+    onOpenSafetySheet: () -> Unit,
     onRequestMyLocation: () -> Unit,
     onCenterMexico: () -> Unit,
     onStartGpsRecording: () -> Unit,
@@ -115,6 +125,15 @@ fun MapScreen(
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
 
+    val backtrackPair = if (safetyState.isBacktrackActive && safetyState.backtrackTarget != null) {
+        TrackPoint(safetyState.referenceLat, safetyState.referenceLon) to safetyState.backtrackTarget
+    } else if (safetyState.isOffTrack && safetyState.offTrackNearestPoint != null) {
+        TrackPoint(safetyState.referenceLat, safetyState.referenceLon) to
+            TrackPoint(safetyState.offTrackNearestPoint.first, safetyState.offTrackNearestPoint.second)
+    } else {
+        null
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         // Mapa Open Source a pantalla completa (Satelital / OpenTopoMap / OpenStreetMap / CyclOSM)
         OsmTrailMapView(
@@ -130,6 +149,7 @@ fun MapScreen(
             isManualDrawing = uiState.manualDrawing.isActive,
             viewedRoute = uiState.viewedRoute,
             guidedRoute = uiState.guidedRoute,
+            backtrackLine = backtrackPair,
             searchedPin = uiState.searchedPin,
             cameraCommand = uiState.cameraCommand,
             onCameraCommandConsumed = onCameraCommandConsumed,
@@ -164,6 +184,69 @@ fun MapScreen(
                 },
                 onClearPin = onClearSearchPin
             )
+
+            // Alerta prioritaria de Fuera de Ruta (Off-Track)
+            AnimatedVisibility(visible = safetyState.isOffTrack) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.error,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenSafetySheet)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onError,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        val dist = safetyState.offTrackDistanceMeters?.let { GeoMath.formatDistance(it) } ?: ""
+                        val dir = safetyState.offTrackBearingDegrees?.let { MountainMath.cardinalDirectionEs(it) } ?: ""
+                        Text(
+                            text = "¡Fuera de ruta! A $dist del sendero · Regresa hacia el $dir (toca para brújula)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onError,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Banner de Backtrack activo
+            AnimatedVisibility(visible = safetyState.isBacktrackActive && !safetyState.isOffTrack) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.tertiary,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.clickable(onClick = onOpenSafetySheet)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.UTurnLeft,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        val dist = safetyState.backtrackDistanceMeters?.let { GeoMath.formatDistance(it) } ?: "—"
+                        val dir = safetyState.backtrackBearingDegrees?.let { MountainMath.cardinalDirectionEs(it) } ?: ""
+                        Text(
+                            text = "Backtrack al inicio: $dist rumbo $dir",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onTertiary
+                        )
+                    }
+                }
+            }
 
             // Banner de ruta guía activa
             AnimatedVisibility(visible = uiState.guidedRoute != null) {
@@ -247,7 +330,7 @@ fun MapScreen(
             }
         }
 
-        // Controles flotantes del lado derecho (Capas, Mi Ubicación, Centrar México)
+        // Controles flotantes del lado derecho (SOS Seguridad, Capas, Mi Ubicación, Centrar México)
         AnimatedVisibility(
             visible = !uiState.isSearchActive,
             enter = fadeIn(),
@@ -256,10 +339,30 @@ fun MapScreen(
                 .align(Alignment.CenterEnd)
                 .padding(end = 14.dp)
         ) {
+            val isSafetyUrgent = safetyState.isOffTrack ||
+                safetyState.sensorState.stormLevel == StormAlertLevel.STORM_WARNING ||
+                safetyState.isSosTorchOn ||
+                safetyState.isWhistleOn
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.End
             ) {
+                SmallFloatingActionButton(
+                    onClick = onOpenSafetySheet,
+                    containerColor = if (isSafetyUrgent) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
+                    contentColor = if (isSafetyUrgent) {
+                        MaterialTheme.colorScheme.onError
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    },
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Rounded.HealthAndSafety, contentDescription = "Modo Montaña y SOS")
+                }
                 SmallFloatingActionButton(
                     onClick = onOpenLayersSheet,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -313,6 +416,8 @@ fun MapScreen(
                 recordingState.isRecording -> {
                     LiveRecordingDock(
                         state = recordingState,
+                        safetyState = safetyState,
+                        onOpenSafetySheet = onOpenSafetySheet,
                         onTogglePause = onTogglePauseGps,
                         onAddWaypoint = onAddWaypoint,
                         onAttachKmMedia = onAttachLiveKmMedia,
@@ -551,6 +656,8 @@ private fun IdleActionDock(
 @Composable
 private fun LiveRecordingDock(
     state: LiveRecordingState,
+    safetyState: MountainSafetyUiState,
+    onOpenSafetySheet: () -> Unit,
     onTogglePause: () -> Unit,
     onAddWaypoint: () -> Unit,
     onAttachKmMedia: (Int) -> Unit,
@@ -608,6 +715,48 @@ private fun LiveRecordingDock(
                 TelemetryColumn("Tiempo", GeoMath.formatDuration(state.elapsedMillis))
                 TelemetryColumn("Altitud", GeoMath.formatAltitude(state.currentAltitudeMeters))
                 TelemetryColumn("Desnivel +", GeoMath.formatElevationGain(state.elevationGainMeters))
+            }
+
+            // Franja compacta de Luz Solar y Barómetro en vivo
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenSafetySheet)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.WbTwilight,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.tertiary
+                        )
+                        Text(
+                            text = "Atardecer ${safetyState.solarInfo.formatMinutes(safetyState.solarInfo.sunsetMinutesOfDay)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = safetyState.sensorState.stormLevel.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (safetyState.sensorState.stormLevel == StormAlertLevel.STORM_WARNING) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
 
             if (state.completedKilometers >= 1) {

@@ -1,9 +1,13 @@
 package com.softjuarez.misrutas.viewmodel
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.softjuarez.misrutas.data.AppPreferences
@@ -26,6 +30,14 @@ import com.softjuarez.misrutas.location.TrailRecordingManager
 import com.softjuarez.misrutas.location.TrailRecordingService
 import com.softjuarez.misrutas.network.MexicoNominatimSearch
 import com.softjuarez.misrutas.network.MexicoPlaceResult
+import com.softjuarez.misrutas.safety.EmergencyWhistlePlayer
+import com.softjuarez.misrutas.safety.MountainMath
+import com.softjuarez.misrutas.safety.MountainSensorState
+import com.softjuarez.misrutas.safety.MountainSensorsController
+import com.softjuarez.misrutas.safety.SolarInfo
+import com.softjuarez.misrutas.safety.SosActions
+import com.softjuarez.misrutas.safety.SosTorchController
+import com.softjuarez.misrutas.safety.StormAlertLevel
 import com.softjuarez.misrutas.ui.theme.ThemeMode
 import com.softjuarez.misrutas.ui.video.VideoStudioState
 import com.softjuarez.misrutas.video.RouteVideoGenerator
@@ -81,6 +93,25 @@ data class PendingRouteDraft(
     val defaultName: String
 )
 
+data class MountainSafetyUiState(
+    val referenceLat: Double = MexicoBounds.CENTER_LAT,
+    val referenceLon: Double = MexicoBounds.CENTER_LON,
+    val referenceAltitudeMeters: Double? = null,
+    val hasExactGpsFix: Boolean = false,
+    val isBacktrackActive: Boolean = false,
+    val backtrackTarget: TrackPoint? = null,
+    val backtrackDistanceMeters: Double? = null,
+    val backtrackBearingDegrees: Double? = null,
+    val isOffTrack: Boolean = false,
+    val offTrackDistanceMeters: Double? = null,
+    val offTrackBearingDegrees: Double? = null,
+    val offTrackNearestPoint: Pair<Double, Double>? = null,
+    val solarInfo: SolarInfo = MountainMath.computeSolarInfo(MexicoBounds.CENTER_LAT, MexicoBounds.CENTER_LON),
+    val sensorState: MountainSensorState = MountainSensorState(),
+    val isSosTorchOn: Boolean = false,
+    val isWhistleOn: Boolean = false
+)
+
 data class MisRutasUiState(
     val currentTab: MainTab = MainTab.MAP,
     val preferences: AppPreferences = AppPreferences(),
@@ -106,7 +137,12 @@ data class MisRutasUiState(
 class MisRutasViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = TrailRepository(application)
+    private val sensorsController = MountainSensorsController(application)
+    private val sosTorchController = SosTorchController(application)
+    private val whistlePlayer = EmergencyWhistlePlayer()
     private var videoGenerationJob: Job? = null
+    private var lastOffTrackAlertMillis: Long = 0L
+    private var lastStormAlertLevel: StormAlertLevel = StormAlertLevel.CALIBRATING
 
     private val _uiState = MutableStateFlow(
         MisRutasUiState(preferences = repository.loadPreferences())
@@ -115,12 +151,58 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
 
     val recordingState: StateFlow<LiveRecordingState> = TrailRecordingManager.state
 
+    private val _safetyState = MutableStateFlow(MountainSafetyUiState())
+    val safetyState: StateFlow<MountainSafetyUiState> = _safetyState.asStateFlow()
+
     init {
+        sensorsController.start()
+        refreshDeviceLocationForSafety(application)
+
         viewModelScope.launch {
             val routes = repository.loadSavedRoutes()
             val cacheBytes = repository.getTileCacheSizeBytes()
             _uiState.update { it.copy(savedRoutes = routes, tileCacheSizeBytes = cacheBytes) }
         }
+
+        // Observa brújula y barómetro de tormentas en vivo
+        viewModelScope.launch {
+            sensorsController.state.collect { sensor ->
+                if (sensor.stormLevel == StormAlertLevel.STORM_WARNING &&
+                    lastStormAlertLevel != StormAlertLevel.STORM_WARNING
+                ) {
+                    SosActions.vibrateAlert(getApplication(), urgent = true)
+                    showMessage("⚠️ Alerta barométrica: caída brusca de presión, posible tormenta")
+                }
+                lastStormAlertLevel = sensor.stormLevel
+                _safetyState.update { it.copy(sensorState = sensor) }
+            }
+        }
+
+        viewModelScope.launch {
+            sosTorchController.isActive.collect { on ->
+                _safetyState.update { it.copy(isSosTorchOn = on) }
+            }
+        }
+
+        viewModelScope.launch {
+            whistlePlayer.isPlaying.collect { on ->
+                _safetyState.update { it.copy(isWhistleOn = on) }
+            }
+        }
+
+        // Observa GPS en vivo para actualizar Luz Solar, Backtrack y Alerta Fuera de Ruta (Off-Track)
+        viewModelScope.launch {
+            recordingState.collect { rec ->
+                recomputeSafetyMetrics(rec)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        sensorsController.stop()
+        sosTorchController.stop()
+        whistlePlayer.stop()
+        super.onCleared()
     }
 
     fun selectTab(tab: MainTab) {
@@ -163,6 +245,179 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
         val updated = _uiState.value.preferences.copy(routeAvatar = avatar)
         repository.savePreferences(updated)
         _uiState.update { it.copy(preferences = updated) }
+    }
+
+    // --- Módulo de Seguridad y Modo Montaña ---
+
+    fun updateEmergencyContact(name: String, phone: String) {
+        val updated = _uiState.value.preferences.copy(
+            emergencyContactName = name.trim(),
+            emergencyContactPhone = phone.trim()
+        )
+        repository.savePreferences(updated)
+        _uiState.update {
+            it.copy(
+                preferences = updated,
+                snackbarMessage = "Contacto de emergencia guardado"
+            )
+        }
+    }
+
+    fun setOffTrackAlertEnabled(enabled: Boolean) {
+        val updated = _uiState.value.preferences.copy(offTrackAlertEnabled = enabled)
+        repository.savePreferences(updated)
+        _uiState.update { it.copy(preferences = updated) }
+        recomputeSafetyMetrics(recordingState.value)
+    }
+
+    fun setOffTrackThresholdMeters(meters: Int) {
+        val updated = _uiState.value.preferences.copy(offTrackThresholdMeters = meters)
+        repository.savePreferences(updated)
+        _uiState.update { it.copy(preferences = updated) }
+        recomputeSafetyMetrics(recordingState.value)
+    }
+
+    fun toggleSosTorch() {
+        val ok = sosTorchController.toggle(viewModelScope)
+        if (!ok) {
+            showMessage("No se detectó linterna LED disponible en este dispositivo")
+        }
+    }
+
+    fun toggleEmergencyWhistle() {
+        whistlePlayer.toggle(viewModelScope)
+    }
+
+    fun toggleBacktrack(context: Context) {
+        val current = _safetyState.value
+        if (current.isBacktrackActive) {
+            _safetyState.update {
+                it.copy(
+                    isBacktrackActive = false,
+                    backtrackTarget = null,
+                    backtrackDistanceMeters = null,
+                    backtrackBearingDegrees = null
+                )
+            }
+            showMessage("Backtrack desactivado")
+            return
+        }
+
+        refreshDeviceLocationForSafety(context)
+        val rec = recordingState.value
+        val target = rec.points.firstOrNull()
+            ?: _uiState.value.guidedRoute?.points?.firstOrNull()
+            ?: _uiState.value.viewedRoute?.points?.firstOrNull()
+            ?: rec.currentLocation
+            ?: TrackPoint(_safetyState.value.referenceLat, _safetyState.value.referenceLon)
+
+        _safetyState.update {
+            it.copy(
+                isBacktrackActive = true,
+                backtrackTarget = target
+            )
+        }
+        recomputeSafetyMetrics(rec)
+        showMessage("Backtrack activo: guiándote de regreso al punto de inicio")
+    }
+
+    fun refreshDeviceLocationForSafety(context: Context) {
+        val fine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (fine || coarse) {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val loc = runCatching {
+                lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?: lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            }.getOrNull()
+            if (loc != null) {
+                val alt = if (loc.hasAltitude()) loc.altitude else _safetyState.value.referenceAltitudeMeters
+                _safetyState.update {
+                    it.copy(
+                        referenceLat = loc.latitude,
+                        referenceLon = loc.longitude,
+                        referenceAltitudeMeters = alt,
+                        hasExactGpsFix = true,
+                        solarInfo = MountainMath.computeSolarInfo(loc.latitude, loc.longitude)
+                    )
+                }
+                recomputeSafetyMetrics(recordingState.value)
+                return
+            }
+        }
+        recomputeSafetyMetrics(recordingState.value)
+    }
+
+    private fun recomputeSafetyMetrics(rec: LiveRecordingState) {
+        val ui = _uiState.value
+        val currentSafety = _safetyState.value
+
+        val liveLoc = rec.currentLocation
+        val fallbackPt = ui.guidedRoute?.points?.firstOrNull()
+            ?: ui.viewedRoute?.points?.firstOrNull()
+
+        val lat = liveLoc?.latitude ?: if (currentSafety.hasExactGpsFix) currentSafety.referenceLat else (fallbackPt?.latitude ?: MexicoBounds.CENTER_LAT)
+        val lon = liveLoc?.longitude ?: if (currentSafety.hasExactGpsFix) currentSafety.referenceLon else (fallbackPt?.longitude ?: MexicoBounds.CENTER_LON)
+        val alt = rec.currentAltitudeMeters ?: liveLoc?.altitudeMeters ?: currentSafety.referenceAltitudeMeters ?: fallbackPt?.altitudeMeters
+
+        val solar = MountainMath.computeSolarInfo(lat, lon)
+
+        // Backtrack: distancia y rumbo directo al inicio
+        val btTarget = if (currentSafety.isBacktrackActive) {
+            currentSafety.backtrackTarget ?: rec.points.firstOrNull()
+        } else {
+            null
+        }
+        val btDist = btTarget?.let { GeoMath.distanceMeters(lat, lon, it.latitude, it.longitude) }
+        val btBearing = btTarget?.let { MountainMath.bearingDegrees(lat, lon, it.latitude, it.longitude) }
+
+        // Alerta Fuera de Ruta (Off-Track) cuando hay ruta guía activa y GPS disponible
+        val guided = ui.guidedRoute
+        var isOffTrack = false
+        var offDist: Double? = null
+        var offBearing: Double? = null
+        var offNearest: Pair<Double, Double>? = null
+
+        if (guided != null && ui.preferences.offTrackAlertEnabled && (liveLoc != null || currentSafety.hasExactGpsFix)) {
+            val prox = MountainMath.distanceToPolylineMeters(lat, lon, guided.points)
+            if (prox != null) {
+                offDist = prox.distanceMeters
+                offBearing = prox.bearingToTrailDegrees
+                offNearest = prox.nearestLat to prox.nearestLon
+                if (prox.distanceMeters > ui.preferences.offTrackThresholdMeters) {
+                    isOffTrack = true
+                    val now = System.currentTimeMillis()
+                    if (now - lastOffTrackAlertMillis >= 20_000L) {
+                        lastOffTrackAlertMillis = now
+                        SosActions.vibrateAlert(getApplication(), urgent = false)
+                    }
+                }
+            }
+        }
+
+        _safetyState.update {
+            it.copy(
+                referenceLat = lat,
+                referenceLon = lon,
+                referenceAltitudeMeters = alt,
+                hasExactGpsFix = liveLoc != null || it.hasExactGpsFix,
+                backtrackTarget = btTarget,
+                backtrackDistanceMeters = btDist,
+                backtrackBearingDegrees = btBearing,
+                isOffTrack = isOffTrack,
+                offTrackDistanceMeters = offDist,
+                offTrackBearingDegrees = offBearing,
+                offTrackNearestPoint = offNearest,
+                solarInfo = solar
+            )
+        }
     }
 
     fun refreshCacheSize() {
@@ -816,12 +1071,13 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
                 currentTab = if (route != null) MainTab.MAP else it.currentTab,
                 cameraCommand = if (route != null) MapCameraCommand.FitRoute(route) else it.cameraCommand,
                 snackbarMessage = if (route != null) {
-                    "Siguiendo guía: ${route.name}"
+                    "Siguiendo guía: ${route.name} · Alerta fuera de ruta activa"
                 } else {
                     "Guía de ruta desactivada"
                 }
             )
         }
+        recomputeSafetyMetrics(recordingState.value)
     }
 
     fun openRouteDetail(route: TrailRoute) {

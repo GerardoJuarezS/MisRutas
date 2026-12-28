@@ -6,9 +6,12 @@ import com.softjuarez.misrutas.data.MEXICAN_STATES
 import com.softjuarez.misrutas.data.MexicoBounds
 import com.softjuarez.misrutas.data.MexicoTrailCatalog
 import com.softjuarez.misrutas.data.TrackPoint
+import com.softjuarez.misrutas.safety.MountainMath
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.TimeZone
 
 class TrailLogicTest {
 
@@ -90,5 +93,37 @@ class TrailLogicTest {
         assertEquals(1, milestones.size)
         assertEquals(0, milestones.first().kmNumber)
         assertEquals(1f, milestones.first().progressFraction, 0.001f)
+    }
+
+    @Test
+    fun utmConversionForMexicoCityIsZone14Q() {
+        val utm = MountainMath.latLonToUtm(19.4326, -99.1332)
+        assertEquals(14, utm.zoneNumber)
+        assertEquals('Q', utm.zoneLetter)
+        assertTrue("Easting ~486026, got ${utm.easting}", utm.easting in 484000.0..488000.0)
+        assertTrue("Northing ~2148900, got ${utm.northing}", utm.northing in 2147000.0..2151000.0)
+    }
+
+    @Test
+    fun offlineSolarCalculationProducesValidMexicoDaylightWindow() {
+        val tz = TimeZone.getTimeZone("America/Mexico_City")
+        val solar = MountainMath.computeSolarInfo(19.4326, -99.1332, timeZone = tz)
+        // Amanecer entre 05:30 (330m) y 08:00 (480m), atardecer entre 17:30 (1050m) y 20:30 (1230m)
+        assertTrue("Sunrise ${solar.sunriseMinutesOfDay} out of range", solar.sunriseMinutesOfDay in 330..480)
+        assertTrue("Sunset ${solar.sunsetMinutesOfDay} out of range", solar.sunsetMinutesOfDay in 1050..1230)
+        assertTrue("Civil twilight after sunset", solar.civilTwilightEndMinutesOfDay > solar.sunsetMinutesOfDay)
+    }
+
+    @Test
+    fun offTrackDistanceAndBearingWorkCorrectly() {
+        val trail = listOf(
+            TrackPoint(19.3000, -99.3000),
+            TrackPoint(19.3100, -99.3000)
+        )
+        // Usuario desviado ~105 m al Este del sendero
+        val prox = MountainMath.distanceToPolylineMeters(19.3050, -99.2990, trail)
+        assertNotNull(prox)
+        assertTrue("Expected ~105m, got ${prox!!.distanceMeters}", prox.distanceMeters in 90.0..120.0)
+        assertEquals("O", MountainMath.cardinalDirectionEs(prox.bearingToTrailDegrees))
     }
 }
