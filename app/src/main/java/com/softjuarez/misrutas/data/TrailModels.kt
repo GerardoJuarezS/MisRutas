@@ -48,6 +48,29 @@ enum class RouteOrigin(val label: String) {
     MEXICO_CATALOG("Guía México")
 }
 
+/**
+ * Marcador calculado exactamente cada 1 km (o punto meta si la ruta mide menos de 1 km).
+ */
+data class KilometerMilestone(
+    val kmNumber: Int, // 1, 2, 3... (0 cuando es ruta < 1 km y se marca la meta)
+    val distanceMeters: Double,
+    val latitude: Double,
+    val longitude: Double,
+    val altitudeMeters: Double?,
+    val progressFraction: Float, // 0f..1f sobre la distancia total
+    val label: String = if (kmNumber > 0) "Km $kmNumber" else "Meta"
+)
+
+/**
+ * Foto o video adjuntado por el usuario en un marcador de cada 1 km.
+ */
+data class MilestoneMedia(
+    val kmNumber: Int,
+    val mediaPath: String,
+    val isVideo: Boolean,
+    val caption: String = ""
+)
+
 data class TrailRoute(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -57,6 +80,7 @@ data class TrailRoute(
     val notes: String = "",
     val points: List<TrackPoint> = emptyList(),
     val waypoints: List<TrailWaypoint> = emptyList(),
+    val milestoneMedia: List<MilestoneMedia> = emptyList(),
     val distanceMeters: Double = GeoMath.totalDistanceMeters(points),
     val elevationGainMeters: Double = GeoMath.elevationGainMeters(points),
     val elevationLossMeters: Double = GeoMath.elevationLossMeters(points),
@@ -68,12 +92,31 @@ data class TrailRoute(
     val tips: String = ""
 )
 
+enum class RouteAvatar(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    HIKER("hiker", "Monito", "Senderista caminando"),
+    CYCLIST("cyclist", "Bicicleta", "Ciclista de montaña");
+
+    companion object {
+        fun fromId(id: String?): RouteAvatar = entries.firstOrNull { it.id == id } ?: HIKER
+    }
+}
+
 enum class MapLayerType(
     val id: String,
     val title: String,
     val subtitle: String,
     val attribution: String
 ) {
+    SATELLITE(
+        id = "satellite",
+        title = "Vista Satelital",
+        subtitle = "Imágenes reales de satélite · Esri World Imagery",
+        attribution = "© Esri, Maxar, Earthstar Geographics"
+    ),
     OPEN_TOPO_MAP(
         id = "opentopomap",
         title = "Topográfico (Montaña)",
@@ -227,5 +270,68 @@ object GeoMath {
         val hours = durationMillis / 3_600_000.0
         val kmh = (distanceMeters / 1000.0) / hours
         return String.format(Locale.US, "%.1f km/h", kmh.coerceAtMost(99.9))
+    }
+
+    /**
+     * Calcula los puntos exactos cada 1 km (1,000 m) interpolando sobre el trazo del sendero.
+     * Si el sendero mide menos de 1 km, devuelve un único marcador en el punto final para
+     * permitir adjuntar foto/video igualmente.
+     */
+    fun computeKilometerMilestones(points: List<TrackPoint>): List<KilometerMilestone> {
+        if (points.size < 2) return emptyList()
+        val totalDistance = totalDistanceMeters(points)
+        if (totalDistance <= 1.0) return emptyList()
+
+        val result = mutableListOf<KilometerMilestone>()
+        var accumulated = 0.0
+        var nextKm = 1
+
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val curr = points[i]
+            val segDist = distanceMeters(prev.latitude, prev.longitude, curr.latitude, curr.longitude)
+            if (segDist <= 0.0) continue
+
+            while (accumulated + segDist >= nextKm * 1000.0) {
+                val targetDist = nextKm * 1000.0
+                val ratio = ((targetDist - accumulated) / segDist).coerceIn(0.0, 1.0)
+                val lat = prev.latitude + (curr.latitude - prev.latitude) * ratio
+                val lon = prev.longitude + (curr.longitude - prev.longitude) * ratio
+                val alt = if (prev.altitudeMeters != null && curr.altitudeMeters != null) {
+                    prev.altitudeMeters + (curr.altitudeMeters - prev.altitudeMeters) * ratio
+                } else {
+                    curr.altitudeMeters ?: prev.altitudeMeters
+                }
+                result.add(
+                    KilometerMilestone(
+                        kmNumber = nextKm,
+                        distanceMeters = targetDist,
+                        latitude = lat,
+                        longitude = lon,
+                        altitudeMeters = alt,
+                        progressFraction = (targetDist / totalDistance).toFloat().coerceIn(0f, 1f),
+                        label = "Km $nextKm"
+                    )
+                )
+                nextKm++
+            }
+            accumulated += segDist
+        }
+
+        if (result.isEmpty()) {
+            val last = points.last()
+            result.add(
+                KilometerMilestone(
+                    kmNumber = 0,
+                    distanceMeters = totalDistance,
+                    latitude = last.latitude,
+                    longitude = last.longitude,
+                    altitudeMeters = last.altitudeMeters,
+                    progressFraction = 1f,
+                    label = "Meta (${formatDistance(totalDistance)})"
+                )
+            )
+        }
+        return result
     }
 }

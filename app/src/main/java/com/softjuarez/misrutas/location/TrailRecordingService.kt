@@ -9,6 +9,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -24,15 +28,42 @@ import com.softjuarez.misrutas.data.GeoMath
 class TrailRecordingService : Service() {
 
     private var locationManager: LocationManager? = null
+    private var sensorManager: SensorManager? = null
+    private var pressureSensor: Sensor? = null
+    private var baroBaseAltitude: Double? = null
+    private var gpsAnchorAltitude: Double? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isLocationRegistered = false
 
+    private val pressureListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent?) {
+            val hPa = event?.values?.firstOrNull() ?: return
+            val rawBaroAlt = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, hPa).toDouble()
+            if (baroBaseAltitude == null) {
+                baroBaseAltitude = rawBaroAlt
+            }
+            val anchorGps = gpsAnchorAltitude
+            val fusedAlt = if (anchorGps != null && baroBaseAltitude != null) {
+                anchorGps + (rawBaroAlt - baroBaseAltitude!!)
+            } else {
+                rawBaroAlt
+            }
+            TrailRecordingManager.onBarometricAltitudeUpdate(fusedAlt)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
+            val gpsAlt = if (location.hasAltitude()) location.altitude else null
+            if (gpsAlt != null && gpsAnchorAltitude == null) {
+                gpsAnchorAltitude = gpsAlt
+            }
             TrailRecordingManager.onLocationUpdate(
                 latitude = location.latitude,
                 longitude = location.longitude,
-                altitudeMeters = if (location.hasAltitude()) location.altitude else null,
+                altitudeMeters = gpsAlt,
                 accuracyMeters = if (location.hasAccuracy()) location.accuracy else null
             )
         }
@@ -57,15 +88,22 @@ class TrailRecordingService : Service() {
     override fun onCreate() {
         super.onCreate()
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        pressureSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_PRESSURE)
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                baroBaseAltitude = null
+                gpsAnchorAltitude = null
                 TrailRecordingManager.startRecording()
                 startForeground(NOTIFICATION_ID, buildNotification())
                 registerLocationUpdates()
+                pressureSensor?.let { sensor ->
+                    sensorManager?.registerListener(pressureListener, sensor, SensorManager.SENSOR_DELAY_UI)
+                }
                 mainHandler.removeCallbacks(timerRunnable)
                 mainHandler.post(timerRunnable)
             }
@@ -129,6 +167,7 @@ class TrailRecordingService : Service() {
 
     private fun stopTracking() {
         mainHandler.removeCallbacks(timerRunnable)
+        runCatching { sensorManager?.unregisterListener(pressureListener) }
         if (isLocationRegistered) {
             runCatching { locationManager?.removeUpdates(locationListener) }
             isLocationRegistered = false

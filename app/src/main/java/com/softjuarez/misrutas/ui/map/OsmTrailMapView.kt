@@ -1,10 +1,12 @@
 package com.softjuarez.misrutas.ui.map
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
-import android.graphics.Bitmap
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -21,12 +23,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.softjuarez.misrutas.data.GeoMath
+import com.softjuarez.misrutas.data.KilometerMilestone
 import com.softjuarez.misrutas.data.MapLayerType
 import com.softjuarez.misrutas.data.MexicoBounds
+import com.softjuarez.misrutas.data.MilestoneMedia
+import com.softjuarez.misrutas.data.RouteAvatar
 import com.softjuarez.misrutas.data.TrackPoint
 import com.softjuarez.misrutas.data.TrailRoute
 import com.softjuarez.misrutas.data.TrailWaypoint
 import com.softjuarez.misrutas.network.MexicoPlaceResult
+import com.softjuarez.misrutas.ui.components.AvatarCanvasDrawer
 import com.softjuarez.misrutas.viewmodel.MapCameraCommand
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
@@ -34,6 +41,7 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
@@ -45,6 +53,23 @@ import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 
 private fun buildTileSource(layer: MapLayerType): OnlineTileSourceBase {
     return when (layer) {
+        MapLayerType.SATELLITE -> object : OnlineTileSourceBase(
+            "EsriWorldImagery",
+            0,
+            18,
+            256,
+            "",
+            arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/"),
+            layer.attribution
+        ) {
+            override fun getTileURLString(pMapTileIndex: Long): String {
+                val z = MapTileIndex.getZoom(pMapTileIndex)
+                val x = MapTileIndex.getX(pMapTileIndex)
+                val y = MapTileIndex.getY(pMapTileIndex)
+                return "$baseUrl$z/$y/$x"
+            }
+        }
+
         MapLayerType.OPEN_TOPO_MAP -> XYTileSource(
             "OpenTopoMap",
             0,
@@ -111,12 +136,75 @@ private fun createPinDrawable(
     return BitmapDrawable(context.resources, bmp)
 }
 
+private fun createKilometerBadgeDrawable(
+    context: android.content.Context,
+    kmNumber: Int,
+    hasMedia: Boolean,
+    bgColor: Int
+): BitmapDrawable {
+    val label = if (hasMedia) "${kmNumber} km ★" else "${kmNumber} km"
+    val density = context.resources.displayMetrics.density
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        textSize = 11f * density
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val textW = textPaint.measureText(label)
+    val padH = 9f * density
+    val height = (24f * density).toInt().coerceAtLeast(36)
+    val width = (textW + padH * 2f).toInt().coerceAtLeast(60)
+    val padShadow = (3f * density).toInt()
+
+    val bmp = Bitmap.createBitmap(width + padShadow * 2, height + padShadow * 2, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+
+    val rect = RectF(
+        padShadow.toFloat(),
+        padShadow.toFloat(),
+        (width + padShadow).toFloat(),
+        (height + padShadow).toFloat()
+    )
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(65, 0, 0, 0)
+        style = Paint.Style.FILL
+    }
+    canvas.drawRoundRect(
+        RectF(rect.left, rect.top + 2f * density, rect.right, rect.bottom + 2f * density),
+        height / 2f,
+        height / 2f,
+        shadowPaint
+    )
+
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = bgColor
+        style = Paint.Style.FILL
+    }
+    canvas.drawRoundRect(rect, height / 2f, height / 2f, fillPaint)
+
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+    }
+    canvas.drawRoundRect(rect, height / 2f, height / 2f, borderPaint)
+
+    val fm = textPaint.fontMetrics
+    val textX = rect.centerX() - textW / 2f
+    val textY = rect.centerY() - (fm.ascent + fm.descent) / 2f
+    canvas.drawText(label, textX, textY, textPaint)
+
+    return BitmapDrawable(context.resources, bmp)
+}
+
 @Composable
 fun OsmTrailMapView(
     mapLayer: MapLayerType,
+    routeAvatar: RouteAvatar,
     hasLocationPermission: Boolean,
     recordingPoints: List<TrackPoint>,
     recordingWaypoints: List<TrailWaypoint>,
+    recordingMilestoneMedia: List<MilestoneMedia>,
+    isRecordingActive: Boolean,
     manualPoints: List<TrackPoint>,
     manualWaypoints: List<TrailWaypoint>,
     isManualDrawing: Boolean,
@@ -228,6 +316,15 @@ fun OsmTrailMapView(
         }
     }
 
+    // Seguimiento dinámico suave de cámara mientras se graba o simula la ruta
+    LaunchedEffect(recordingPoints.size, isRecordingActive) {
+        if (isRecordingActive && recordingPoints.isNotEmpty()) {
+            val head = recordingPoints.last()
+            val targetZoom = mapView.zoomLevelDouble.coerceAtLeast(15.2)
+            mapView.controller.animateTo(GeoPoint(head.latitude, head.longitude), targetZoom, 280L)
+        }
+    }
+
     // Ejecuta comandos de cámara (ir a un lugar en México, ajustar a una ruta, centrar en México)
     LaunchedEffect(cameraCommand?.id) {
         val cmd = cameraCommand ?: return@LaunchedEffect
@@ -311,10 +408,18 @@ fun OsmTrailMapView(
                 }
                 view.overlays.add(routeLine)
                 addStartEndMarkers(view, context, viewedRoute.points, viewedRoute.name)
+                addKilometerMilestoneMarkers(
+                    view = view,
+                    context = context,
+                    points = viewedRoute.points,
+                    milestoneMedia = viewedRoute.milestoneMedia,
+                    defaultColor = primaryColor,
+                    mediaColor = tertiaryColor
+                )
                 addWaypointMarkers(view, context, viewedRoute.waypoints, tertiaryColor)
             }
 
-            // 3. Grabación GPS en vivo
+            // 3. Grabación GPS en vivo (o simulación) con Monito / Bicicleta en la punta
             if (recordingPoints.isNotEmpty()) {
                 if (recordingPoints.size >= 2) {
                     val liveLine = Polyline(view).apply {
@@ -325,9 +430,34 @@ fun OsmTrailMapView(
                         outlinePaint.strokeJoin = Paint.Join.ROUND
                     }
                     view.overlays.add(liveLine)
+                    addKilometerMilestoneMarkers(
+                        view = view,
+                        context = context,
+                        points = recordingPoints,
+                        milestoneMedia = recordingMilestoneMedia,
+                        defaultColor = AndroidColor.rgb(198, 40, 40),
+                        mediaColor = tertiaryColor
+                    )
                 }
                 addStartMarkerOnly(view, context, recordingPoints.first(), "Inicio de grabación")
                 addWaypointMarkers(view, context, recordingWaypoints, AndroidColor.rgb(245, 124, 0))
+
+                // Avatar animado (Monito o Bicicleta) en la posición actual del recorrido
+                val head = recordingPoints.last()
+                val prev = if (recordingPoints.size >= 2) recordingPoints[recordingPoints.size - 2] else head
+                val facingLeft = head.longitude < prev.longitude
+                val avatarMarker = Marker(view).apply {
+                    position = GeoPoint(head.latitude, head.longitude)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                    title = routeAvatar.label
+                    icon = AvatarCanvasDrawer.createMapMarkerDrawable(
+                        context = context,
+                        avatar = routeAvatar,
+                        accentColor = primaryColor,
+                        facingLeft = facingLeft
+                    )
+                }
+                view.overlays.add(avatarMarker)
             }
 
             // 4. Trazado manual en el mapa
@@ -341,6 +471,14 @@ fun OsmTrailMapView(
                         outlinePaint.strokeJoin = Paint.Join.ROUND
                     }
                     view.overlays.add(manualLine)
+                    addKilometerMilestoneMarkers(
+                        view = view,
+                        context = context,
+                        points = manualPoints,
+                        milestoneMedia = emptyList(),
+                        defaultColor = primaryColor,
+                        mediaColor = tertiaryColor
+                    )
                 }
                 manualPoints.forEachIndexed { index, pt ->
                     val isStart = index == 0
@@ -418,6 +556,48 @@ private fun addStartEndMarkers(
             icon = createPinDrawable(context, AndroidColor.rgb(198, 40, 40), radiusPx = 17)
         }
         view.overlays.add(endMarker)
+    }
+}
+
+private fun addKilometerMilestoneMarkers(
+    view: MapView,
+    context: android.content.Context,
+    points: List<TrackPoint>,
+    milestoneMedia: List<MilestoneMedia>,
+    defaultColor: Int,
+    mediaColor: Int
+) {
+    val milestones: List<KilometerMilestone> = GeoMath.computeKilometerMilestones(points)
+        .filter { it.kmNumber > 0 }
+    if (milestones.isEmpty()) return
+
+    val mediaByKm = milestoneMedia.associateBy { it.kmNumber }
+    milestones.forEach { ms ->
+        val attached = mediaByKm[ms.kmNumber]
+        val marker = Marker(view).apply {
+            position = GeoPoint(ms.latitude, ms.longitude)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            title = if (attached != null) {
+                val typeLabel = if (attached.isVideo) "Video adjunto" else "Foto adjunta"
+                "Kilómetro ${ms.kmNumber} · $typeLabel"
+            } else {
+                "Kilómetro ${ms.kmNumber}"
+            }
+            snippet = buildString {
+                ms.altitudeMeters?.let { append("Altitud: ${it.toInt()} msnm") }
+                if (!attached?.caption.isNullOrBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append(attached?.caption)
+                }
+            }
+            icon = createKilometerBadgeDrawable(
+                context = context,
+                kmNumber = ms.kmNumber,
+                hasMedia = attached != null,
+                bgColor = if (attached != null) mediaColor else defaultColor
+            )
+        }
+        view.overlays.add(marker)
     }
 }
 

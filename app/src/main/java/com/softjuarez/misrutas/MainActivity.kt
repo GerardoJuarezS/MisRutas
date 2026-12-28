@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -42,6 +43,7 @@ import com.softjuarez.misrutas.ui.explore.MexicoExploreScreen
 import com.softjuarez.misrutas.ui.map.MapScreen
 import com.softjuarez.misrutas.ui.routes.MyRoutesScreen
 import com.softjuarez.misrutas.ui.theme.MisRutasTheme
+import com.softjuarez.misrutas.ui.video.RouteVideoStudioSheet
 import com.softjuarez.misrutas.viewmodel.MainTab
 import com.softjuarez.misrutas.viewmodel.MisRutasViewModel
 
@@ -90,6 +92,17 @@ fun MisRutasApp(
     ) { uri ->
         if (uri != null) {
             viewModel.importGpxUri(context, uri)
+        }
+    }
+
+    var pendingLiveKmForMedia by remember { mutableStateOf<Int?>(null) }
+    val liveKmMediaLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val km = pendingLiveKmForMedia
+        pendingLiveKmForMedia = null
+        if (uri != null && km != null) {
+            viewModel.attachLiveRecordingMilestoneMedia(km, uri)
         }
     }
 
@@ -191,6 +204,12 @@ fun MisRutasApp(
                         onStopGpsRecording = { viewModel.requestStopGpsRecording(context) },
                         onDiscardGpsRecording = { viewModel.discardGpsRecording(context) },
                         onAddWaypoint = { viewModel.openAddWaypointDialog() },
+                        onAttachLiveKmMedia = { km ->
+                            pendingLiveKmForMedia = km
+                            liveKmMediaLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
                         onStartManualDraw = viewModel::startManualDrawing,
                         onUndoManualPoint = viewModel::undoManualPoint,
                         onClearManualDraw = viewModel::clearManualDrawing,
@@ -199,6 +218,7 @@ fun MisRutasApp(
                         onFollowRoute = { viewModel.setGuidedRoute(it) },
                         onStopGuidedRoute = { viewModel.setGuidedRoute(null) },
                         onOpenRouteDetail = viewModel::openRouteDetail,
+                        onOpenVideoStudio = viewModel::openVideoStudio,
                         onCloseViewedRoute = viewModel::closeViewedRoute,
                         modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())
                     )
@@ -220,6 +240,7 @@ fun MisRutasApp(
                         },
                         onOpenRouteDetail = viewModel::openRouteDetail,
                         onViewRouteOnMap = viewModel::viewRouteOnMap,
+                        onCreateRouteVideo = viewModel::openVideoStudio,
                         onShareRouteGpx = { viewModel.shareRouteAsGpx(context, it) },
                         onStartGpsRecording = {
                             runWithLocationPermission(requestNotificationToo = true) {
@@ -277,6 +298,7 @@ fun MisRutasApp(
                     viewModel.closeRouteDetail()
                     viewModel.setGuidedRoute(route)
                 },
+                onOpenVideoStudio = { viewModel.openVideoStudio(route) },
                 onShareGpx = { viewModel.shareRouteAsGpx(context, route) },
                 onSaveCatalogCopy = {
                     viewModel.saveCatalogCopy(route)
@@ -289,6 +311,27 @@ fun MisRutasApp(
             )
         }
 
+        // Hoja de estudio de video animado con fotos/videos cada 1 km
+        uiState.videoStudio?.let { studioState ->
+            RouteVideoStudioSheet(
+                state = studioState,
+                onDismiss = viewModel::closeVideoStudio,
+                onSelectAspect = viewModel::selectVideoAspect,
+                onSelectMapLayer = viewModel::selectVideoMapLayer,
+                onSelectAvatar = viewModel::selectVideoAvatar,
+                onAttachMedia = viewModel::attachMediaToStudioMilestone,
+                onUpdateCaption = viewModel::updateStudioMilestoneCaption,
+                onRemoveMedia = viewModel::removeStudioMilestoneMedia,
+                onStartGenerate = { primaryArgb, tertiaryArgb ->
+                    viewModel.generateRouteVideo(context, primaryArgb, tertiaryArgb)
+                },
+                onCancelGenerate = viewModel::cancelVideoGeneration,
+                onClearGeneratedVideo = viewModel::clearGeneratedVideoPreview,
+                onSaveToGallery = { viewModel.saveGeneratedVideoToGallery(context) },
+                onShareVideo = { viewModel.shareGeneratedVideo(context) }
+            )
+        }
+
         // Hoja de capas Open Source, Material You y caché offline
         if (showLayersAndSettings) {
             MapLayerAndSettingsSheet(
@@ -296,6 +339,7 @@ fun MisRutasApp(
                 tileCacheSizeBytes = uiState.tileCacheSizeBytes,
                 onDismiss = { showLayersAndSettings = false },
                 onSelectMapLayer = viewModel::setMapLayer,
+                onSelectRouteAvatar = viewModel::setRouteAvatar,
                 onToggleDynamicColor = viewModel::setDynamicColor,
                 onSelectThemeMode = viewModel::setThemeMode,
                 onClearTileCache = viewModel::clearMapCache

@@ -12,6 +12,8 @@ import com.softjuarez.misrutas.data.GpxHelper
 import com.softjuarez.misrutas.data.MapLayerType
 import com.softjuarez.misrutas.data.MexicoBounds
 import com.softjuarez.misrutas.data.MexicoTrailCatalog
+import com.softjuarez.misrutas.data.MilestoneMedia
+import com.softjuarez.misrutas.data.RouteAvatar
 import com.softjuarez.misrutas.data.RouteOrigin
 import com.softjuarez.misrutas.data.TrackPoint
 import com.softjuarez.misrutas.data.TrailDifficulty
@@ -25,6 +27,10 @@ import com.softjuarez.misrutas.location.TrailRecordingService
 import com.softjuarez.misrutas.network.MexicoNominatimSearch
 import com.softjuarez.misrutas.network.MexicoPlaceResult
 import com.softjuarez.misrutas.ui.theme.ThemeMode
+import com.softjuarez.misrutas.ui.video.VideoStudioState
+import com.softjuarez.misrutas.video.RouteVideoGenerator
+import com.softjuarez.misrutas.video.VideoAspect
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,6 +75,7 @@ sealed interface MapCameraCommand {
 data class PendingRouteDraft(
     val points: List<TrackPoint>,
     val waypoints: List<TrailWaypoint>,
+    val milestoneMedia: List<MilestoneMedia> = emptyList(),
     val durationMillis: Long,
     val origin: RouteOrigin,
     val defaultName: String
@@ -83,6 +90,7 @@ data class MisRutasUiState(
     val viewedRoute: TrailRoute? = null,
     val guidedRoute: TrailRoute? = null,
     val detailRoute: TrailRoute? = null,
+    val videoStudio: VideoStudioState? = null,
     val pendingDraft: PendingRouteDraft? = null,
     val pendingWaypointCoords: Pair<Double, Double>? = null,
     val cameraCommand: MapCameraCommand? = null,
@@ -98,6 +106,7 @@ data class MisRutasUiState(
 class MisRutasViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = TrailRepository(application)
+    private var videoGenerationJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         MisRutasUiState(preferences = repository.loadPreferences())
@@ -146,6 +155,12 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
 
     fun setMapLayer(layer: MapLayerType) {
         val updated = _uiState.value.preferences.copy(mapLayer = layer)
+        repository.savePreferences(updated)
+        _uiState.update { it.copy(preferences = updated) }
+    }
+
+    fun setRouteAvatar(avatar: RouteAvatar) {
+        val updated = _uiState.value.preferences.copy(routeAvatar = avatar)
         repository.savePreferences(updated)
         _uiState.update { it.copy(preferences = updated) }
     }
@@ -278,11 +293,35 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
                 pendingDraft = PendingRouteDraft(
                     points = snapshot.points,
                     waypoints = snapshot.waypoints,
+                    milestoneMedia = snapshot.milestoneMedia,
                     durationMillis = snapshot.elapsedMillis,
                     origin = RouteOrigin.GPS_RECORDED,
                     defaultName = "Mi sendero GPS"
                 )
             )
+        }
+    }
+
+    fun attachLiveRecordingMilestoneMedia(kmNumber: Int, sourceUri: Uri) {
+        viewModelScope.launch {
+            val result = repository.copyMilestoneMediaToInternal(
+                routeId = "live_recording",
+                kmNumber = kmNumber,
+                sourceUri = sourceUri
+            )
+            result.onSuccess { (path, isVideo) ->
+                TrailRecordingManager.attachMilestoneMedia(
+                    MilestoneMedia(
+                        kmNumber = kmNumber,
+                        mediaPath = path,
+                        isVideo = isVideo
+                    )
+                )
+                val kind = if (isVideo) "Video" else "Foto"
+                showMessage("$kind agregado al Km $kmNumber de tu grabación")
+            }.onFailure { err ->
+                showMessage("No se pudo adjuntar el archivo: ${err.localizedMessage}")
+            }
         }
     }
 
@@ -434,6 +473,7 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
             notes = notes.trim(),
             points = draft.points,
             waypoints = draft.waypoints,
+            milestoneMedia = draft.milestoneMedia,
             durationMillis = draft.durationMillis
         )
         saveRoute(route, openOnMap = true)
@@ -505,7 +545,252 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
                 snackbarMessage = "Ruta eliminada"
             )
         }
-        viewModelScope.launch { repository.saveAllRoutes(updated) }
+        viewModelScope.launch {
+            repository.saveAllRoutes(updated)
+            repository.deleteRouteMediaFolder(routeId)
+        }
+    }
+
+    // --- Estudio de Video de Ruta y Multimedia cada 1 km ---
+
+    fun openVideoStudio(route: TrailRoute) {
+        val activeRoute = _uiState.value.savedRoutes.firstOrNull { it.id == route.id } ?: route
+        val prefs = _uiState.value.preferences
+        _uiState.update {
+            it.copy(
+                detailRoute = null,
+                videoStudio = VideoStudioState(
+                    route = activeRoute,
+                    mapLayer = prefs.mapLayer,
+                    avatar = prefs.routeAvatar
+                )
+            )
+        }
+    }
+
+    fun closeVideoStudio() {
+        videoGenerationJob?.cancel()
+        videoGenerationJob = null
+        _uiState.update { it.copy(videoStudio = null) }
+    }
+
+    fun selectVideoAspect(aspect: VideoAspect) {
+        _uiState.update { state ->
+            state.copy(videoStudio = state.videoStudio?.copy(aspect = aspect))
+        }
+    }
+
+    fun selectVideoMapLayer(layer: MapLayerType) {
+        setMapLayer(layer)
+        _uiState.update { state ->
+            state.copy(videoStudio = state.videoStudio?.copy(mapLayer = layer))
+        }
+    }
+
+    fun selectVideoAvatar(avatar: RouteAvatar) {
+        setRouteAvatar(avatar)
+        _uiState.update { state ->
+            state.copy(videoStudio = state.videoStudio?.copy(avatar = avatar))
+        }
+    }
+
+    fun attachMediaToStudioMilestone(kmNumber: Int, sourceUri: Uri) {
+        val studio = _uiState.value.videoStudio ?: return
+        viewModelScope.launch {
+            val targetRoute = ensureSavedEditableRoute(studio.route)
+            val copyResult = repository.copyMilestoneMediaToInternal(
+                routeId = targetRoute.id,
+                kmNumber = kmNumber,
+                sourceUri = sourceUri
+            )
+            copyResult.onSuccess { (path, isVideo) ->
+                val existingCaption = targetRoute.milestoneMedia
+                    .firstOrNull { it.kmNumber == kmNumber }
+                    ?.caption
+                    .orEmpty()
+                val newMedia = MilestoneMedia(
+                    kmNumber = kmNumber,
+                    mediaPath = path,
+                    isVideo = isVideo,
+                    caption = existingCaption
+                )
+                val updatedMedia = (targetRoute.milestoneMedia.filterNot { it.kmNumber == kmNumber } + newMedia)
+                    .sortedBy { it.kmNumber }
+                val updatedRoute = targetRoute.copy(milestoneMedia = updatedMedia)
+                persistUpdatedRoute(updatedRoute)
+                val kind = if (isVideo) "Video" else "Foto"
+                val kmLabel = if (kmNumber > 0) "Km $kmNumber" else "la meta"
+                showMessage("$kind agregado en $kmLabel")
+            }.onFailure { err ->
+                showMessage("Error al cargar archivo: ${err.localizedMessage}")
+            }
+        }
+    }
+
+    fun updateStudioMilestoneCaption(kmNumber: Int, caption: String) {
+        val studio = _uiState.value.videoStudio ?: return
+        viewModelScope.launch {
+            val targetRoute = ensureSavedEditableRoute(studio.route)
+            val updatedMedia = targetRoute.milestoneMedia.map { m ->
+                if (m.kmNumber == kmNumber) m.copy(caption = caption.trim()) else m
+            }
+            persistUpdatedRoute(targetRoute.copy(milestoneMedia = updatedMedia))
+        }
+    }
+
+    fun removeStudioMilestoneMedia(kmNumber: Int) {
+        val studio = _uiState.value.videoStudio ?: return
+        viewModelScope.launch {
+            val targetRoute = studio.route
+            val toDelete = targetRoute.milestoneMedia.firstOrNull { it.kmNumber == kmNumber }
+            if (toDelete != null) {
+                repository.deleteMediaFile(toDelete.mediaPath)
+            }
+            val updatedMedia = targetRoute.milestoneMedia.filterNot { it.kmNumber == kmNumber }
+            persistUpdatedRoute(targetRoute.copy(milestoneMedia = updatedMedia))
+        }
+    }
+
+    fun generateRouteVideo(context: Context, primaryArgb: Int, tertiaryArgb: Int) {
+        val studio = _uiState.value.videoStudio ?: return
+        if (studio.isGenerating) return
+
+        videoGenerationJob?.cancel()
+        videoGenerationJob = viewModelScope.launch {
+            _uiState.update { st ->
+                st.copy(
+                    videoStudio = st.videoStudio?.copy(
+                        isGenerating = true,
+                        generatedVideoFile = null,
+                        savedToGallery = false
+                    )
+                )
+            }
+            val result = RouteVideoGenerator.generateRouteVideo(
+                context = context,
+                route = studio.route,
+                aspect = studio.aspect,
+                mapLayer = studio.mapLayer,
+                avatar = studio.avatar,
+                accentPrimaryArgb = primaryArgb,
+                accentTertiaryArgb = tertiaryArgb,
+                onProgress = { progress ->
+                    _uiState.update { st ->
+                        st.copy(videoStudio = st.videoStudio?.copy(progress = progress))
+                    }
+                }
+            )
+            result.onSuccess { file ->
+                _uiState.update { st ->
+                    st.copy(
+                        videoStudio = st.videoStudio?.copy(
+                            isGenerating = false,
+                            generatedVideoFile = file,
+                            savedToGallery = false
+                        ),
+                        snackbarMessage = "Video MP4 creado con éxito"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { st ->
+                    st.copy(
+                        videoStudio = st.videoStudio?.copy(isGenerating = false, progress = null),
+                        snackbarMessage = "No se pudo generar el video: ${err.localizedMessage ?: "error desconocido"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelVideoGeneration() {
+        videoGenerationJob?.cancel()
+        videoGenerationJob = null
+        _uiState.update { st ->
+            st.copy(
+                videoStudio = st.videoStudio?.copy(isGenerating = false, progress = null),
+                snackbarMessage = "Generación de video cancelada"
+            )
+        }
+    }
+
+    fun clearGeneratedVideoPreview() {
+        _uiState.update { st ->
+            st.copy(
+                videoStudio = st.videoStudio?.copy(
+                    generatedVideoFile = null,
+                    savedToGallery = false,
+                    progress = null
+                )
+            )
+        }
+    }
+
+    fun saveGeneratedVideoToGallery(context: Context) {
+        val studio = _uiState.value.videoStudio ?: return
+        val file = studio.generatedVideoFile ?: return
+        viewModelScope.launch {
+            RouteVideoGenerator.saveVideoToGallery(context, file, studio.route.name)
+                .onSuccess {
+                    _uiState.update { st ->
+                        st.copy(
+                            videoStudio = st.videoStudio?.copy(savedToGallery = true),
+                            snackbarMessage = "Video guardado en Galería (Movies/MisRutas)"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    showMessage("Error al guardar en galería: ${err.localizedMessage}")
+                }
+        }
+    }
+
+    fun shareGeneratedVideo(context: Context) {
+        val studio = _uiState.value.videoStudio ?: return
+        val file = studio.generatedVideoFile ?: return
+        RouteVideoGenerator.shareVideo(context, file, studio.route).onFailure { err ->
+            showMessage("No se pudo compartir el video: ${err.localizedMessage}")
+        }
+    }
+
+    private suspend fun ensureSavedEditableRoute(route: TrailRoute): TrailRoute {
+        val existing = _uiState.value.savedRoutes.firstOrNull { it.id == route.id }
+        if (existing != null) return existing
+        val copy = route.copy(
+            id = UUID.randomUUID().toString(),
+            createdAtMillis = System.currentTimeMillis()
+        )
+        val updated = listOf(copy) + _uiState.value.savedRoutes
+        _uiState.update { st ->
+            st.copy(
+                savedRoutes = updated,
+                videoStudio = st.videoStudio?.copy(route = copy),
+                viewedRoute = if (st.viewedRoute?.id == route.id) copy else st.viewedRoute,
+                snackbarMessage = "Se guardó una copia en Mis Rutas para tus fotos y videos"
+            )
+        }
+        repository.saveAllRoutes(updated)
+        return copy
+    }
+
+    private suspend fun persistUpdatedRoute(updatedRoute: TrailRoute) {
+        val updatedList = _uiState.value.savedRoutes.map { r ->
+            if (r.id == updatedRoute.id) updatedRoute else r
+        }.let { list ->
+            if (list.any { it.id == updatedRoute.id }) list else listOf(updatedRoute) + list
+        }
+        _uiState.update { st ->
+            st.copy(
+                savedRoutes = updatedList,
+                videoStudio = if (st.videoStudio?.route?.id == updatedRoute.id) {
+                    st.videoStudio.copy(route = updatedRoute, generatedVideoFile = null, savedToGallery = false)
+                } else {
+                    st.videoStudio
+                },
+                viewedRoute = if (st.viewedRoute?.id == updatedRoute.id) updatedRoute else st.viewedRoute,
+                detailRoute = if (st.detailRoute?.id == updatedRoute.id) updatedRoute else st.detailRoute
+            )
+        }
+        repository.saveAllRoutes(updatedList)
     }
 
     fun viewRouteOnMap(route: TrailRoute) {

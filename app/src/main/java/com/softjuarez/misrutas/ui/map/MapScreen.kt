@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Pause
@@ -74,6 +76,7 @@ import com.softjuarez.misrutas.data.TrailRoute
 import com.softjuarez.misrutas.location.LiveRecordingState
 import com.softjuarez.misrutas.network.MexicoPlaceResult
 import com.softjuarez.misrutas.ui.components.DifficultyBadge
+import com.softjuarez.misrutas.ui.components.FuturisticAltimeterHud
 import com.softjuarez.misrutas.viewmodel.ManualDrawingState
 import com.softjuarez.misrutas.viewmodel.MisRutasUiState
 
@@ -97,6 +100,7 @@ fun MapScreen(
     onStopGpsRecording: () -> Unit,
     onDiscardGpsRecording: () -> Unit,
     onAddWaypoint: () -> Unit,
+    onAttachLiveKmMedia: (kmNumber: Int) -> Unit,
     onStartManualDraw: () -> Unit,
     onUndoManualPoint: () -> Unit,
     onClearManualDraw: () -> Unit,
@@ -105,18 +109,22 @@ fun MapScreen(
     onFollowRoute: (TrailRoute) -> Unit,
     onStopGuidedRoute: () -> Unit,
     onOpenRouteDetail: (TrailRoute) -> Unit,
+    onOpenVideoStudio: (TrailRoute) -> Unit,
     onCloseViewedRoute: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Mapa Open Source a pantalla completa (OpenTopoMap / OpenStreetMap / CyclOSM)
+        // Mapa Open Source a pantalla completa (Satelital / OpenTopoMap / OpenStreetMap / CyclOSM)
         OsmTrailMapView(
             mapLayer = uiState.preferences.mapLayer,
+            routeAvatar = uiState.preferences.routeAvatar,
             hasLocationPermission = hasLocationPermission,
             recordingPoints = recordingState.points,
             recordingWaypoints = recordingState.waypoints,
+            recordingMilestoneMedia = recordingState.milestoneMedia,
+            isRecordingActive = recordingState.isRecording && !recordingState.isPaused,
             manualPoints = uiState.manualDrawing.points,
             manualWaypoints = uiState.manualDrawing.waypoints,
             isManualDrawing = uiState.manualDrawing.isActive,
@@ -203,6 +211,42 @@ fun MapScreen(
             }
         }
 
+        // Altímetro futurista flotante en tiempo real durante grabación / simulación o al ver una ruta con altitud
+        val showAltimeter = !uiState.isSearchActive && (
+            recordingState.isRecording ||
+                (uiState.viewedRoute?.maxAltitudeMeters != null)
+            )
+        AnimatedVisibility(
+            visible = showAltimeter,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 12.dp)
+        ) {
+            if (recordingState.isRecording) {
+                FuturisticAltimeterHud(
+                    altitudeMeters = recordingState.currentAltitudeMeters,
+                    minAltitudeMeters = recordingState.minAltitudeMeters,
+                    maxAltitudeMeters = recordingState.maxAltitudeMeters,
+                    elevationGainMeters = recordingState.elevationGainMeters,
+                    verticalDeltaMeters = recordingState.verticalDeltaMeters,
+                    slopePercent = recordingState.slopePercent
+                )
+            } else {
+                uiState.viewedRoute?.let { route ->
+                    FuturisticAltimeterHud(
+                        altitudeMeters = route.maxAltitudeMeters,
+                        minAltitudeMeters = route.minAltitudeMeters,
+                        maxAltitudeMeters = route.maxAltitudeMeters,
+                        elevationGainMeters = route.elevationGainMeters,
+                        verticalDeltaMeters = if (route.elevationGainMeters > 15.0) 2.0 else 0.0,
+                        slopePercent = 0.0
+                    )
+                }
+            }
+        }
+
         // Controles flotantes del lado derecho (Capas, Mi Ubicación, Centrar México)
         AnimatedVisibility(
             visible = !uiState.isSearchActive,
@@ -271,6 +315,7 @@ fun MapScreen(
                         state = recordingState,
                         onTogglePause = onTogglePauseGps,
                         onAddWaypoint = onAddWaypoint,
+                        onAttachKmMedia = onAttachLiveKmMedia,
                         onStopAndSave = onStopGpsRecording,
                         onDiscard = onDiscardGpsRecording
                     )
@@ -291,6 +336,7 @@ fun MapScreen(
                     ViewedRoutePreviewCard(
                         route = uiState.viewedRoute,
                         onFollow = { onFollowRoute(uiState.viewedRoute) },
+                        onCreateVideo = { onOpenVideoStudio(uiState.viewedRoute) },
                         onDetails = { onOpenRouteDetail(uiState.viewedRoute) },
                         onClose = onCloseViewedRoute
                     )
@@ -507,6 +553,7 @@ private fun LiveRecordingDock(
     state: LiveRecordingState,
     onTogglePause: () -> Unit,
     onAddWaypoint: () -> Unit,
+    onAttachKmMedia: (Int) -> Unit,
     onStopAndSave: () -> Unit,
     onDiscard: () -> Unit
 ) {
@@ -561,6 +608,31 @@ private fun LiveRecordingDock(
                 TelemetryColumn("Tiempo", GeoMath.formatDuration(state.elapsedMillis))
                 TelemetryColumn("Altitud", GeoMath.formatAltitude(state.currentAltitudeMeters))
                 TelemetryColumn("Desnivel +", GeoMath.formatElevationGain(state.elevationGainMeters))
+            }
+
+            if (state.completedKilometers >= 1) {
+                val currentKm = state.completedKilometers
+                val hasMedia = state.milestoneMedia.any { it.kmNumber == currentKm }
+                FilledTonalButton(
+                    onClick = { onAttachKmMedia(currentKm) },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (hasMedia) {
+                            "Km $currentKm alcanzado · Cambiar foto/video"
+                        } else {
+                            "¡Km $currentKm alcanzado! Agregar foto o video"
+                        },
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
 
             Row(
@@ -715,6 +787,7 @@ private fun ManualDrawingDock(
 private fun ViewedRoutePreviewCard(
     route: TrailRoute,
     onFollow: () -> Unit,
+    onCreateVideo: () -> Unit,
     onDetails: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -774,25 +847,33 @@ private fun ViewedRoutePreviewCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
+                    onClick = onCreateVideo,
+                    shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1.1f)
+                ) {
+                    Icon(Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Crear video")
+                }
+                FilledTonalButton(
                     onClick = onFollow,
                     shape = RoundedCornerShape(16.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Seguir ruta")
+                    Spacer(Modifier.width(4.dp))
+                    Text("Seguir")
                 }
-                FilledTonalButton(
+                FilledTonalIconButton(
                     onClick = onDetails,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.weight(1f)
+                    shape = RoundedCornerShape(16.dp)
                 ) {
-                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Detalles / GPX")
+                    Icon(Icons.Rounded.Info, contentDescription = "Detalles y GPX")
                 }
             }
         }

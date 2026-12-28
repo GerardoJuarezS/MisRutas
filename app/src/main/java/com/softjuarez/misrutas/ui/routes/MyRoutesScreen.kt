@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Hiking
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Share
@@ -65,6 +66,7 @@ fun MyRoutesScreen(
     onImportGpx: () -> Unit,
     onOpenRouteDetail: (TrailRoute) -> Unit,
     onViewRouteOnMap: (TrailRoute) -> Unit,
+    onCreateRouteVideo: (TrailRoute) -> Unit,
     onShareRouteGpx: (TrailRoute) -> Unit,
     onStartGpsRecording: () -> Unit,
     onStartManualDraw: () -> Unit,
@@ -179,6 +181,7 @@ fun MyRoutesScreen(
                     route = route,
                     onClick = { onOpenRouteDetail(route) },
                     onViewMap = { onViewRouteOnMap(route) },
+                    onCreateVideo = { onCreateRouteVideo(route) },
                     onShareGpx = { onShareRouteGpx(route) }
                 )
             }
@@ -277,6 +280,7 @@ private fun SavedRouteCard(
     route: TrailRoute,
     onClick: () -> Unit,
     onViewMap: () -> Unit,
+    onCreateVideo: () -> Unit,
     onShareGpx: () -> Unit
 ) {
     val dateLabel = remember(route.createdAtMillis) {
@@ -381,6 +385,13 @@ private fun SavedRouteCard(
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(onClick = onCreateVideo) {
+                    Icon(
+                        Icons.Rounded.Movie,
+                        contentDescription = "Crear video de la ruta",
+                        tint = MaterialTheme.colorScheme.tertiary
+                    )
+                }
                 IconButton(onClick = onViewMap) {
                     Icon(
                         Icons.Rounded.Map,

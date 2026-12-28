@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
@@ -23,13 +24,16 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterHdr
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Hiking
 import androidx.compose.material.icons.rounded.Landscape
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.SatelliteAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
@@ -71,6 +75,7 @@ import com.softjuarez.misrutas.data.AppPreferences
 import com.softjuarez.misrutas.data.GeoMath
 import com.softjuarez.misrutas.data.MEXICAN_STATES
 import com.softjuarez.misrutas.data.MapLayerType
+import com.softjuarez.misrutas.data.RouteAvatar
 import com.softjuarez.misrutas.data.RouteOrigin
 import com.softjuarez.misrutas.data.TrailDifficulty
 import com.softjuarez.misrutas.data.TrailRoute
@@ -316,6 +321,7 @@ fun RouteDetailSheet(
     onDismiss: () -> Unit,
     onViewOnMap: () -> Unit,
     onFollowRoute: () -> Unit,
+    onOpenVideoStudio: () -> Unit,
     onShareGpx: () -> Unit,
     onSaveCatalogCopy: () -> Unit,
     onEditRoute: (name: String, state: String, difficulty: TrailDifficulty, notes: String) -> Unit,
@@ -403,6 +409,32 @@ fun RouteDetailSheet(
                     Spacer(Modifier.width(6.dp))
                     Text("Seguir guía")
                 }
+            }
+
+            // Botón destacado: Crear video de la ruta con fotos/videos cada 1 km
+            val kmCount = remember(route.points) {
+                GeoMath.computeKilometerMilestones(route.points).count { it.kmNumber > 0 }
+            }
+            FilledTonalButton(
+                onClick = onOpenVideoStudio,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            ) {
+                Icon(Icons.Rounded.Movie, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                val label = when {
+                    route.milestoneMedia.isNotEmpty() ->
+                        "Crear video de la ruta (${route.milestoneMedia.size} fotos/videos)"
+                    kmCount > 0 ->
+                        "Crear video de la ruta · $kmCount marcas de 1 km"
+                    else ->
+                        "Crear video animado de la ruta"
+                }
+                Text(label, fontWeight = FontWeight.SemiBold)
             }
 
             // Métricas en cuadrícula 2x2
@@ -647,6 +679,7 @@ fun MapLayerAndSettingsSheet(
     tileCacheSizeBytes: Long,
     onDismiss: () -> Unit,
     onSelectMapLayer: (MapLayerType) -> Unit,
+    onSelectRouteAvatar: (RouteAvatar) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onClearTileCache: () -> Unit
@@ -715,6 +748,7 @@ fun MapLayerAndSettingsSheet(
                             ) {
                                 Icon(
                                     imageVector = when (layer) {
+                                        MapLayerType.SATELLITE -> Icons.Rounded.SatelliteAlt
                                         MapLayerType.OPEN_TOPO_MAP -> Icons.Rounded.FilterHdr
                                         MapLayerType.OSM_STANDARD -> Icons.Rounded.Map
                                         MapLayerType.CYCLOSM_TRAILS -> Icons.Rounded.Route
@@ -755,6 +789,38 @@ fun MapLayerAndSettingsSheet(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // Selector de ícono del recorrido (Monito vs Bicicleta)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Ícono de tu recorrido (Mapa y Video)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    RouteAvatar.entries.forEachIndexed { idx, avatar ->
+                        SegmentedButton(
+                            selected = preferences.routeAvatar == avatar,
+                            onClick = { onSelectRouteAvatar(avatar) },
+                            shape = SegmentedButtonDefaults.itemShape(idx, RouteAvatar.entries.size),
+                            icon = {
+                                Icon(
+                                    imageVector = when (avatar) {
+                                        RouteAvatar.HIKER -> Icons.Rounded.Hiking
+                                        RouteAvatar.CYCLIST -> Icons.AutoMirrored.Rounded.DirectionsBike
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        ) {
+                            Text(avatar.label)
                         }
                     }
                 }
