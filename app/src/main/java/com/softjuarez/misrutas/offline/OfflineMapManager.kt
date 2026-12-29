@@ -5,7 +5,9 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.softjuarez.misrutas.data.GeoMath
 import com.softjuarez.misrutas.data.MapLayerType
+import com.softjuarez.misrutas.data.TrailRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -47,6 +49,14 @@ data class MbtilesMetadataInfo(
     val south: Double?,
     val east: Double?,
     val north: Double?
+)
+
+data class RouteCorridorEstimate(
+    val minZoom: Int,
+    val maxZoom: Int,
+    val tileCount: Int,
+    val estimatedBytes: Long,
+    val tileCoords: List<Triple<Int, Int, Int>>
 )
 
 data class OfflineDownloadProgress(
@@ -125,6 +135,217 @@ class OfflineMapManager(private val context: Context) {
     suspend fun deleteLocalMap(fileName: String): Boolean = withContext(Dispatchers.IO) {
         val target = File(offlineDir, fileName)
         runCatching { target.delete() }.getOrDefault(false)
+    }
+
+    /**
+     * Calcula los mosaicos exactos del corredor de un sendero en zoom alto (Z 12–16)
+     * para descargar mapas offline quirúrgicos sin desperdiciar almacenamiento.
+     */
+    fun estimateRouteCorridor(route: TrailRoute): RouteCorridorEstimate {
+        if (route.points.isEmpty()) {
+            return RouteCorridorEstimate(12, 15, 0, 0L, emptyList())
+        }
+        val minZoom = 12
+        val maxTileBudget = 480
+
+        // Genera muestras densas cada ~250 m a lo largo de todos los segmentos de la ruta
+        val samples = mutableListOf<Pair<Double, Double>>()
+        samples.add(route.points.first().latitude to route.points.first().longitude)
+        for (i in 1 until route.points.size) {
+            val a = route.points[i - 1]
+            val b = route.points[i]
+            val dist = GeoMath.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+            val steps = (dist / 250.0).toInt().coerceAtLeast(1)
+            for (s in 1..steps) {
+                val t = s.toDouble() / steps
+                samples.add((a.latitude + (b.latitude - a.latitude) * t) to (a.longitude + (b.longitude - a.longitude) * t))
+            }
+        }
+
+        fun collectTilesUpTo(maxZ: Int): List<Triple<Int, Int, Int>> {
+            val set = LinkedHashSet<Triple<Int, Int, Int>>()
+            for (z in minZoom..maxZ) {
+                val maxIdx = (1 shl z) - 1
+                val pad = if (z >= 15) 1 else 1
+                for ((lat, lon) in samples) {
+                    val cx = MexicoStateRegions.lonToTileX(lon, z)
+                    val cy = MexicoStateRegions.latToTileY(lat, z)
+                    for (dx in -pad..pad) {
+                        for (dy in -pad..pad) {
+                            val tx = (cx + dx).coerceIn(0, maxIdx)
+                            val ty = (cy + dy).coerceIn(0, maxIdx)
+                            set.add(Triple(z, tx, ty))
+                        }
+                    }
+                }
+            }
+            return set.toList()
+        }
+
+        var chosenMaxZ = 13
+        var chosenTiles = collectTilesUpTo(13)
+        for (z in 14..16) {
+            val candidate = collectTilesUpTo(z)
+            if (candidate.size <= maxTileBudget) {
+                chosenMaxZ = z
+                chosenTiles = candidate
+            } else {
+                break
+            }
+        }
+
+        return RouteCorridorEstimate(
+            minZoom = minZoom,
+            maxZoom = chosenMaxZ,
+            tileCount = chosenTiles.size,
+            estimatedBytes = chosenTiles.size * 22L * 1024L,
+            tileCoords = chosenTiles
+        )
+    }
+
+    /**
+     * Descarga y empaqueta un mapa offline .mbtiles de alta precisión (Z 12–16)
+     * específicamente a lo largo del corredor del sendero seleccionado.
+     */
+    suspend fun downloadRouteCorridorMbtiles(
+        route: TrailRoute,
+        mapLayer: MapLayerType,
+        onProgress: (OfflineDownloadProgress) -> Unit
+    ): Result<LocalOfflineMap> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(route.points.size >= 2) { "La ruta necesita al menos 2 puntos." }
+            val estimate = estimateRouteCorridor(route)
+            val slug = sanitizeFileName(route.name.lowercase(Locale.US)).take(36).ifBlank { "sendero" }
+            val fileName = "ruta_${slug}_${mapLayer.id}.mbtiles"
+            val destFile = File(offlineDir, fileName)
+            val tmpFile = File(offlineDir, "$fileName.tmp")
+            if (tmpFile.exists()) tmpFile.delete()
+
+            val north = route.points.maxOf { it.latitude } + 0.006
+            val south = route.points.minOf { it.latitude } - 0.006
+            val east = route.points.maxOf { it.longitude } + 0.006
+            val west = route.points.minOf { it.longitude } - 0.006
+
+            val totalTiles = estimate.tileCoords.size.coerceAtLeast(1)
+            val title = "Detalle: ${route.name}"
+            onProgress(
+                OfflineDownloadProgress(
+                    itemId = "route_${route.id}",
+                    title = title,
+                    downloadedBytes = 0L,
+                    totalBytes = totalTiles.toLong(),
+                    statusText = "Descargando $totalTiles mosaicos (Z ${estimate.minZoom}–${estimate.maxZoom})…"
+                )
+            )
+
+            val db = SQLiteDatabase.openOrCreateDatabase(tmpFile, null)
+            try {
+                db.execSQL("CREATE TABLE IF NOT EXISTS metadata (name TEXT, value TEXT);")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS tiles (" +
+                        "zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS tile_index ON tiles (zoom_level, tile_column, tile_row);"
+                )
+
+                listOf(
+                    "name" to "${route.name} · Detalle (${mapLayer.title})",
+                    "type" to "baselayer",
+                    "version" to "1.3",
+                    "description" to "Corredor de alta precisión Z ${estimate.minZoom}-${estimate.maxZoom} (${mapLayer.attribution})",
+                    "format" to if (mapLayer == MapLayerType.SATELLITE) "jpg" else "png",
+                    "bounds" to String.format(Locale.US, "%.5f,%.5f,%.5f,%.5f", west, south, east, north),
+                    "minzoom" to estimate.minZoom.toString(),
+                    "maxzoom" to estimate.maxZoom.toString()
+                ).forEach { (k, v) ->
+                    db.insert(
+                        "metadata",
+                        null,
+                        ContentValues().apply {
+                            put("name", k)
+                            put("value", v)
+                        }
+                    )
+                }
+
+                val semaphore = Semaphore(4)
+                var processed = 0
+                var savedCount = 0
+                var totalBytes = 0L
+
+                for (chunk in estimate.tileCoords.chunked(24)) {
+                    coroutineContext.ensureActive()
+                    val batch = coroutineScope {
+                        chunk.map { (z, x, y) ->
+                            async {
+                                semaphore.withPermit {
+                                    coroutineContext.ensureActive()
+                                    Triple(z, x, y) to fetchTileBytes(mapLayer, z, x, y)
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    db.beginTransaction()
+                    try {
+                        batch.forEach { (coord, bytes) ->
+                            processed++
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                val (z, x, y) = coord
+                                val tmsRow = (1 shl z) - 1 - y
+                                db.insertWithOnConflict(
+                                    "tiles",
+                                    null,
+                                    ContentValues().apply {
+                                        put("zoom_level", z)
+                                        put("tile_column", x)
+                                        put("tile_row", tmsRow)
+                                        put("tile_data", bytes)
+                                    },
+                                    SQLiteDatabase.CONFLICT_REPLACE
+                                )
+                                savedCount++
+                                totalBytes += bytes.size
+                            }
+                        }
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+
+                    onProgress(
+                        OfflineDownloadProgress(
+                            itemId = "route_${route.id}",
+                            title = title,
+                            downloadedBytes = processed.toLong(),
+                            totalBytes = totalTiles.toLong(),
+                            statusText = "$processed / $totalTiles mosaicos · ${formatBytes(totalBytes)}"
+                        )
+                    )
+                }
+
+                require(savedCount > 0) {
+                    "No se pudieron descargar los mosaicos del sendero. Verifica tu conexión."
+                }
+            } finally {
+                runCatching { db.close() }
+            }
+
+            if (destFile.exists()) destFile.delete()
+            if (!tmpFile.renameTo(destFile)) {
+                tmpFile.copyTo(destFile, overwrite = true)
+                tmpFile.delete()
+            }
+
+            LocalOfflineMap(
+                fileName = destFile.name,
+                displayName = "${route.name} · Detalle (${mapLayer.title})",
+                filePath = destFile.absolutePath,
+                format = OfflineMapFormat.MBTILES_ARCHIVE,
+                sizeBytes = destFile.length(),
+                lastModifiedMillis = destFile.lastModified()
+            )
+        }
     }
 
     /**

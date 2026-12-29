@@ -6,6 +6,7 @@ import com.softjuarez.misrutas.data.MEXICAN_STATES
 import com.softjuarez.misrutas.data.MexicoBounds
 import com.softjuarez.misrutas.data.MexicoTrailCatalog
 import com.softjuarez.misrutas.data.TrackPoint
+import com.softjuarez.misrutas.network.SummitWeatherForecast
 import com.softjuarez.misrutas.offline.MexicoStateRegions
 import com.softjuarez.misrutas.offline.OfflineMapFormat
 import com.softjuarez.misrutas.offline.OfflineMapManager
@@ -148,5 +149,16 @@ class TrailLogicTest {
             assertTrue("${state.name} tileCount > 0", est.tileCount > 0)
             assertTrue("${state.name} tileCount <= 1100", est.tileCount <= 1100)
         }
+    }
+
+    @Test
+    fun mountainTimePlanAccountsForAltitudeAndElevationGain() {
+        val izta = MexicoTrailCatalog.featuredTrails.first { it.id == "mx-izta-joya" }
+        val tepozteco = MexicoTrailCatalog.featuredTrails.first { it.id == "mx-tepozteco" }
+        val iztaPlan = MountainMath.estimateMountainPlan(izta)
+        val tepPlan = MountainMath.estimateMountainPlan(tepozteco)
+        assertTrue("Izta high altitude should take longer than Tepozteco", iztaPlan.estimatedMinutes > tepPlan.estimatedMinutes)
+        assertTrue("Recommended water >= 1.0 L", iztaPlan.recommendedWaterLiters >= 1.0)
+        assertEquals("Tormenta eléctrica", SummitWeatherForecast.weatherCodeToSpanish(95))
     }
 }

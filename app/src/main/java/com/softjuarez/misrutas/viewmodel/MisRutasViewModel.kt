@@ -30,11 +30,14 @@ import com.softjuarez.misrutas.location.TrailRecordingManager
 import com.softjuarez.misrutas.location.TrailRecordingService
 import com.softjuarez.misrutas.network.MexicoNominatimSearch
 import com.softjuarez.misrutas.network.MexicoPlaceResult
+import com.softjuarez.misrutas.network.MountainWeatherService
+import com.softjuarez.misrutas.network.SummitWeatherForecast
 import com.softjuarez.misrutas.offline.LocalOfflineMap
 import com.softjuarez.misrutas.offline.MexicoStateRegion
 import com.softjuarez.misrutas.offline.OfflineCatalogPackage
 import com.softjuarez.misrutas.offline.OfflineDownloadProgress
 import com.softjuarez.misrutas.offline.OfflineMapManager
+import com.softjuarez.misrutas.offline.RouteCorridorEstimate
 import com.softjuarez.misrutas.safety.EmergencyWhistlePlayer
 import com.softjuarez.misrutas.safety.MountainMath
 import com.softjuarez.misrutas.safety.MountainSensorState
@@ -139,6 +142,9 @@ data class MisRutasUiState(
     val localOfflineMaps: List<LocalOfflineMap> = emptyList(),
     val activeOfflineMap: LocalOfflineMap? = null,
     val offlineDownloadProgress: OfflineDownloadProgress? = null,
+    val detailWeather: SummitWeatherForecast? = null,
+    val isLoadingDetailWeather: Boolean = false,
+    val detailWeatherError: String? = null,
     val snackbarMessage: String? = null
 )
 
@@ -146,11 +152,13 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
 
     private val repository = TrailRepository(application)
     private val offlineMapManager = OfflineMapManager(application)
+    private val weatherService = MountainWeatherService(application)
     private val sensorsController = MountainSensorsController(application)
     private val sosTorchController = SosTorchController(application)
     private val whistlePlayer = EmergencyWhistlePlayer()
     private var videoGenerationJob: Job? = null
     private var offlineDownloadJob: Job? = null
+    private var weatherJob: Job? = null
 
     val offlineCatalogPackages: List<OfflineCatalogPackage>
         get() = offlineMapManager.mexicoDownloadCatalog
@@ -295,6 +303,39 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
                     "Mapa en modo Online (${updated.mapLayer.title})"
                 }
             )
+        }
+    }
+
+    fun estimateRouteCorridor(route: TrailRoute): RouteCorridorEstimate =
+        offlineMapManager.estimateRouteCorridor(route)
+
+    fun downloadRouteCorridorOffline(route: TrailRoute, layer: MapLayerType) {
+        if (offlineDownloadJob?.isActive == true) return
+        offlineDownloadJob = viewModelScope.launch {
+            val result = offlineMapManager.downloadRouteCorridorMbtiles(route, layer) { progress ->
+                _uiState.update { it.copy(offlineDownloadProgress = progress) }
+            }
+            result.onSuccess { localMap ->
+                val maps = offlineMapManager.listLocalMaps()
+                val updatedPrefs = _uiState.value.preferences.copy(activeOfflineMapFileName = localMap.fileName)
+                repository.savePreferences(updatedPrefs)
+                _uiState.update {
+                    it.copy(
+                        preferences = updatedPrefs,
+                        localOfflineMaps = maps,
+                        activeOfflineMap = localMap,
+                        offlineDownloadProgress = null,
+                        snackbarMessage = "Mapa detallado de \"${route.name}\" guardado offline (${OfflineMapManager.formatBytes(localMap.sizeBytes)})"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        offlineDownloadProgress = null,
+                        snackbarMessage = "No se pudo descargar el detalle offline: ${err.localizedMessage ?: "verifica tu conexión"}"
+                    )
+                }
+            }
         }
     }
 
@@ -1270,10 +1311,54 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openRouteDetail(route: TrailRoute) {
-        _uiState.update { it.copy(detailRoute = route) }
+        _uiState.update {
+            it.copy(
+                detailRoute = route,
+                detailWeather = null,
+                detailWeatherError = null
+            )
+        }
+        loadRouteSummitWeather(route)
+    }
+
+    fun loadRouteSummitWeather(route: TrailRoute) {
+        weatherJob?.cancel()
+        weatherJob = viewModelScope.launch {
+            // Muestra inmediatamente el pronóstico guardado en caché offline si existe
+            val cached = weatherService.loadCachedForecast(route.id)
+            _uiState.update {
+                it.copy(
+                    detailWeather = cached ?: it.detailWeather,
+                    isLoadingDetailWeather = true,
+                    detailWeatherError = null
+                )
+            }
+            val result = weatherService.fetchSummitForecast(route)
+            result.onSuccess { forecast ->
+                _uiState.update {
+                    it.copy(
+                        detailWeather = forecast,
+                        isLoadingDetailWeather = false,
+                        detailWeatherError = null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoadingDetailWeather = false,
+                        detailWeatherError = if (it.detailWeather == null) {
+                            "Sin conexión para consultar clima (${err.localizedMessage ?: "offline"})"
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+        }
     }
 
     fun closeRouteDetail() {
+        weatherJob?.cancel()
         _uiState.update { it.copy(detailRoute = null) }
     }
 

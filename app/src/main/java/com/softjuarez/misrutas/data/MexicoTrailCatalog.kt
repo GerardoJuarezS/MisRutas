@@ -8,6 +8,261 @@ object MexicoTrailCatalog {
 
     val featuredTrails: List<TrailRoute> = listOf(
         buildTrail(
+            id = "mx-pico-orizaba",
+            name = "Pico de Orizaba (Citlaltépetl) – Ruta Norte",
+            stateMexico = "Veracruz",
+            difficulty = TrailDifficulty.EXPERTA,
+            notes = "Ascenso al techo de México (5,636 msnm) por el Refugio Piedra Grande, El Laberinto y el Glaciar de Jamapa.",
+            bestSeason = "Noviembre a Marzo",
+            tips = "Requiere equipo técnico de alta montaña (crampones, piolet, casco y cuerda), aclimatación previa y salida de madrugada desde Piedra Grande.",
+            durationMinutes = 480,
+            coords = listOf(
+                Triple(19.0597, -97.2747, 4260.0),
+                Triple(19.0558, -97.2739, 4410.0),
+                Triple(19.0518, -97.2731, 4565.0),
+                Triple(19.0485, -97.2724, 4690.0),
+                Triple(19.0449, -97.2716, 4860.0),
+                Triple(19.0412, -97.2708, 5020.0),
+                Triple(19.0375, -97.2703, 5240.0),
+                Triple(19.0338, -97.2699, 5460.0),
+                Triple(19.0303, -97.2698, 5636.0)
+            ),
+            waypoints = listOf(
+                TrailWaypoint(
+                    id = "wp-ori-1",
+                    name = "Refugio Piedra Grande",
+                    description = "Campamento base de la cara norte (4,260 msnm)",
+                    latitude = 19.0597,
+                    longitude = -97.2747,
+                    type = WaypointType.CAMPAMENTO
+                ),
+                TrailWaypoint(
+                    id = "wp-ori-2",
+                    name = "El Laberinto",
+                    description = "Zona rocosa donde conviene seguir bien el trazo GPS de noche",
+                    latitude = 19.0485,
+                    longitude = -97.2724,
+                    type = WaypointType.PELIGRO
+                ),
+                TrailWaypoint(
+                    id = "wp-ori-3",
+                    name = "Base del Glaciar de Jamapa",
+                    description = "Punto para colocarse crampones, arnés y encordarse (5,020 m)",
+                    latitude = 19.0412,
+                    longitude = -97.2708,
+                    type = WaypointType.NOTA
+                ),
+                TrailWaypoint(
+                    id = "wp-ori-4",
+                    name = "Cumbre Citlaltépetl (5,636 m)",
+                    description = "Punto más alto de México y volcán más alto de Norteamérica",
+                    latitude = 19.0303,
+                    longitude = -97.2698,
+                    type = WaypointType.CUMBRE
+                )
+            )
+        ),
+        buildTrail(
+            id = "mx-izta-cumbre",
+            name = "Iztaccíhuatl – Cumbre El Pecho (Ruta Normal)",
+            stateMexico = "Estado de México",
+            difficulty = TrailDifficulty.EXPERTA,
+            notes = "Clásico ascenso alpino desde La Joya pasando por Los Portillos, Refugio de los Cien y La Rodilla hasta El Pecho (5,220 m).",
+            bestSeason = "Noviembre a Marzo",
+            tips = "Registro obligatorio en CONANP (Paso de Cortés). Lleva crampones, piolet, linterna frontal y al menos 3 L de agua con electrolitos.",
+            durationMinutes = 540,
+            coords = listOf(
+                Triple(19.1342, -98.6476, 3960.0),
+                Triple(19.1422, -98.6451, 4120.0),
+                Triple(19.1508, -98.6422, 4310.0),
+                Triple(19.1585, -98.6395, 4495.0),
+                Triple(19.1651, -98.6378, 4720.0),
+                Triple(19.1695, -98.6382, 4875.0),
+                Triple(19.1726, -98.6388, 4995.0),
+                Triple(19.1762, -98.6401, 5115.0),
+                Triple(19.1790, -98.6416, 5220.0)
+            ),
+            waypoints = listOf(
+                TrailWaypoint(
+                    id = "wp-iztc-1",
+                    name = "La Joya (Base)",
+                    description = "Inicio de ruta normal (3,960 msnm)",
+                    latitude = 19.1342,
+                    longitude = -98.6476,
+                    type = WaypointType.ESTACIONAMIENTO
+                ),
+                TrailWaypoint(
+                    id = "wp-iztc-2",
+                    name = "Refugio Grupo de los Cien",
+                    description = "Refugio alpino a 4,720 msnm para descanso o vivac",
+                    latitude = 19.1651,
+                    longitude = -98.6378,
+                    type = WaypointType.CAMPAMENTO
+                ),
+                TrailWaypoint(
+                    id = "wp-iztc-3",
+                    name = "La Rodilla",
+                    description = "Antesala a la zona alta y glaciar de La Panza (4,995 m)",
+                    latitude = 19.1726,
+                    longitude = -98.6388,
+                    type = WaypointType.MIRADOR
+                ),
+                TrailWaypoint(
+                    id = "wp-iztc-4",
+                    name = "Cumbre El Pecho (5,220 m)",
+                    description = "Cumbre principal del volcán Iztaccíhuatl",
+                    latitude = 19.1790,
+                    longitude = -98.6416,
+                    type = WaypointType.CUMBRE
+                )
+            )
+        ),
+        buildTrail(
+            id = "mx-nevado-fraile",
+            name = "Nevado de Toluca – Ascenso al Pico del Fraile",
+            stateMexico = "Estado de México",
+            difficulty = TrailDifficulty.DIFICIL,
+            notes = "Ascenso por el Paso del Quetzal y la arista rocosa hasta el Pico del Fraile (4,680 msnm), la cumbre más alta del Xinantécatl.",
+            bestSeason = "Octubre a Abril",
+            tips = "La arista final tiene roca volcánica suelta y viento muy frío. Usa casco si hay otros grupos adelante y lleva cortavientos.",
+            durationMinutes = 270,
+            coords = listOf(
+                Triple(19.1243, -99.7669, 4120.0),
+                Triple(19.1195, -99.7640, 4185.0),
+                Triple(19.1154, -99.7615, 4245.0),
+                Triple(19.1105, -99.7592, 4270.0),
+                Triple(19.1066, -99.7584, 4295.0),
+                Triple(19.1046, -99.7604, 4410.0),
+                Triple(19.1032, -99.7625, 4520.0),
+                Triple(19.1019, -99.7646, 4610.0),
+                Triple(19.1010, -99.7664, 4680.0)
+            ),
+            waypoints = listOf(
+                TrailWaypoint(
+                    id = "wp-nf-1",
+                    name = "Paso del Quetzal",
+                    description = "Acceso al cráter con vista a las lagunas (4,245 m)",
+                    latitude = 19.1154,
+                    longitude = -99.7615,
+                    type = WaypointType.MIRADOR
+                ),
+                TrailWaypoint(
+                    id = "wp-nf-2",
+                    name = "Arista del Fraile",
+                    description = "Tramo expuesto con piedra suelta; precaución con el viento",
+                    latitude = 19.1032,
+                    longitude = -99.7625,
+                    type = WaypointType.PELIGRO
+                ),
+                TrailWaypoint(
+                    id = "wp-nf-3",
+                    name = "Cumbre Pico del Fraile (4,680 m)",
+                    description = "Punto más alto del Nevado de Toluca",
+                    latitude = 19.1010,
+                    longitude = -99.7664,
+                    type = WaypointType.CUMBRE
+                )
+            )
+        ),
+        buildTrail(
+            id = "mx-malinche",
+            name = "La Malinche (Matlalcuéyetl) – Ascenso a Cumbre",
+            stateMexico = "Tlaxcala",
+            difficulty = TrailDifficulty.DIFICIL,
+            notes = "La montaña escuela por excelencia en México: bosque de oyameles, arenal volcánico y cresta rocosa hasta 4,461 msnm.",
+            bestSeason = "Octubre a Abril",
+            tips = "Ideal para tu primera cumbre de +4,000 m. Inicia antes de las 7:00 AM para evitar tormentas de tarde en la cresta.",
+            durationMinutes = 300,
+            coords = listOf(
+                Triple(19.2667, -98.0273, 3100.0),
+                Triple(19.2602, -98.0285, 3310.0),
+                Triple(19.2539, -98.0297, 3535.0),
+                Triple(19.2478, -98.0308, 3760.0),
+                Triple(19.2421, -98.0315, 3985.0),
+                Triple(19.2369, -98.0320, 4195.0),
+                Triple(19.2338, -98.0321, 4340.0),
+                Triple(19.2314, -98.0319, 4461.0)
+            ),
+            waypoints = listOf(
+                TrailWaypoint(
+                    id = "wp-mal-1",
+                    name = "Centro Vacacional Malintzi",
+                    description = "Estacionamiento y punto de partida oficial (3,100 m)",
+                    latitude = 19.2667,
+                    longitude = -98.0273,
+                    type = WaypointType.ESTACIONAMIENTO
+                ),
+                TrailWaypoint(
+                    id = "wp-mal-2",
+                    name = "Límite del Bosque",
+                    description = "Fin de los árboles e inicio de la pradera alpina (3,760 m)",
+                    latitude = 19.2478,
+                    longitude = -98.0308,
+                    type = WaypointType.MIRADOR
+                ),
+                TrailWaypoint(
+                    id = "wp-mal-3",
+                    name = "El Arenal",
+                    description = "Pendiente de arena volcánica previa a la cresta final (4,195 m)",
+                    latitude = 19.2369,
+                    longitude = -98.0320,
+                    type = WaypointType.NOTA
+                ),
+                TrailWaypoint(
+                    id = "wp-mal-4",
+                    name = "Cumbre La Malinche (4,461 m)",
+                    description = "Vista 360° hacia Pico de Orizaba, Popocatépetl e Iztaccíhuatl",
+                    latitude = 19.2314,
+                    longitude = -98.0319,
+                    type = WaypointType.CUMBRE
+                )
+            )
+        ),
+        buildTrail(
+            id = "mx-pico-aguila-ajusco",
+            name = "Ajusco – Pico del Águila (3,930 m)",
+            stateMexico = "Ciudad de México",
+            difficulty = TrailDifficulty.DIFICIL,
+            notes = "Ascenso al punto más alto de la Ciudad de México por el bosque de pino y la cresta hacia Cruz del Marqués y Pico del Águila.",
+            bestSeason = "Octubre a Mayo",
+            tips = "La neblina puede bajar en pocos minutos; lleva tu mapa offline y Backtrack activos, rompevientos y al menos 2 L de agua.",
+            durationMinutes = 210,
+            coords = listOf(
+                Triple(19.2179, -99.2572, 3480.0),
+                Triple(19.2158, -99.2575, 3575.0),
+                Triple(19.2134, -99.2577, 3670.0),
+                Triple(19.2111, -99.2581, 3785.0),
+                Triple(19.2089, -99.2584, 3890.0),
+                Triple(19.2072, -99.2581, 3930.0)
+            ),
+            waypoints = listOf(
+                TrailWaypoint(
+                    id = "wp-aju-1",
+                    name = "Albergue Alpino Ajusco",
+                    description = "Inicio clásico de la ruta al Pico del Águila (3,480 m)",
+                    latitude = 19.2179,
+                    longitude = -99.2572,
+                    type = WaypointType.ESTACIONAMIENTO
+                ),
+                TrailWaypoint(
+                    id = "wp-aju-2",
+                    name = "Cruz del Marqués",
+                    description = "Primera cumbre panorámica del macizo del Ajusco (3,890 m)",
+                    latitude = 19.2089,
+                    longitude = -99.2584,
+                    type = WaypointType.MIRADOR
+                ),
+                TrailWaypoint(
+                    id = "wp-aju-3",
+                    name = "Cumbre Pico del Águila (3,930 m)",
+                    description = "Punto más alto de la Ciudad de México",
+                    latitude = 19.2072,
+                    longitude = -99.2581,
+                    type = WaypointType.CUMBRE
+                )
+            )
+        ),
+        buildTrail(
             id = "mx-tepozteco",
             name = "Cerro del Tepozteco",
             stateMexico = "Morelos",

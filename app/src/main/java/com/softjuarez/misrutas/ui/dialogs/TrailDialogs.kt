@@ -1,6 +1,7 @@
 package com.softjuarez.misrutas.ui.dialogs
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,8 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -33,16 +36,22 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.SatelliteAlt
 import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -51,6 +60,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
@@ -71,6 +82,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.softjuarez.misrutas.data.AppPreferences
@@ -82,12 +95,23 @@ import com.softjuarez.misrutas.data.RouteOrigin
 import com.softjuarez.misrutas.data.TrailDifficulty
 import com.softjuarez.misrutas.data.TrailRoute
 import com.softjuarez.misrutas.data.WaypointType
+import com.softjuarez.misrutas.network.SummitWeatherForecast
+import com.softjuarez.misrutas.network.WeatherRiskLevel
+import com.softjuarez.misrutas.offline.OfflineDownloadProgress
+import com.softjuarez.misrutas.offline.OfflineMapManager
+import com.softjuarez.misrutas.offline.RouteCorridorEstimate
+import com.softjuarez.misrutas.safety.DaylightSafetyStatus
+import com.softjuarez.misrutas.safety.MountainMath
 import com.softjuarez.misrutas.ui.components.DifficultyBadge
 import com.softjuarez.misrutas.ui.components.ElevationProfileChart
 import com.softjuarez.misrutas.ui.components.StatMiniChip
+import com.softjuarez.misrutas.ui.theme.DifficultyEasy
+import com.softjuarez.misrutas.ui.theme.DifficultyHard
+import com.softjuarez.misrutas.ui.theme.DifficultyModerate
 import com.softjuarez.misrutas.ui.theme.ThemeMode
 import com.softjuarez.misrutas.viewmodel.PendingRouteDraft
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -320,6 +344,15 @@ fun AddWaypointDialog(
 fun RouteDetailSheet(
     route: TrailRoute,
     isUserSaved: Boolean,
+    defaultMapLayer: MapLayerType,
+    corridorEstimate: RouteCorridorEstimate,
+    offlineDownloadProgress: OfflineDownloadProgress?,
+    summitWeather: SummitWeatherForecast?,
+    isLoadingWeather: Boolean,
+    weatherError: String?,
+    onRefreshWeather: () -> Unit,
+    onDownloadRouteOffline: (MapLayerType) -> Unit,
+    onCancelOfflineDownload: () -> Unit,
     onDismiss: () -> Unit,
     onViewOnMap: () -> Unit,
     onFollowRoute: () -> Unit,
@@ -478,6 +511,29 @@ fun RouteDetailSheet(
 
             // Perfil de elevación
             ElevationProfileChart(points = route.points)
+
+            // #3 Planificador Realista de Montaña (MIDE/Naismith vs Luz Solar)
+            val mountainPlan = remember(route.id, route.distanceMeters, route.elevationGainMeters, route.difficulty) {
+                MountainMath.estimateMountainPlan(route)
+            }
+            MountainTimeVsSolarCard(plan = mountainPlan)
+
+            // #2 Clima de Cumbre por Altitud Real (Open-Meteo + Caché Offline)
+            SummitWeatherCard(
+                forecast = summitWeather,
+                isLoading = isLoadingWeather,
+                error = weatherError,
+                onRefresh = onRefreshWeather
+            )
+
+            // #1 Descarga Offline de Alta Precisión para esta ruta (Zoom 12–16)
+            RouteCorridorOfflineCard(
+                defaultLayer = defaultMapLayer,
+                estimate = corridorEstimate,
+                activeProgress = offlineDownloadProgress,
+                onDownload = onDownloadRouteOffline,
+                onCancel = onCancelOfflineDownload
+            )
 
             // Notas, mejor temporada y consejos
             if (route.notes.isNotBlank() || route.bestSeason.isNotBlank() || route.tips.isNotBlank()) {
@@ -687,6 +743,373 @@ fun RouteDetailSheet(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun MountainTimeVsSolarCard(plan: com.softjuarez.misrutas.safety.MountainTimePlan) {
+    val accent = when (plan.safetyStatus) {
+        DaylightSafetyStatus.SAFE_DAYLIGHT -> DifficultyEasy
+        DaylightSafetyStatus.TIGHT_LIGHT -> DifficultyModerate
+        DaylightSafetyStatus.NIGHT_RISK -> DifficultyHard
+    }
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = accent)
+                Text(
+                    text = "Planificador Realista vs Luz Solar",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(horizontalAlignment = Alignment.Start) {
+                    Text("Tiempo MIDE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = plan.formatEstimatedDuration(),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Salida límite", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = plan.solarInfo.formatMinutes(plan.latestSafeStartMinutesOfDay),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Agua rec.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.WaterDrop,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.1f L", plan.recommendedWaterLiters),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = accent.copy(alpha = 0.14f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.WbTwilight,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = plan.summaryText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummitWeatherCard(
+    forecast: SummitWeatherForecast?,
+    isLoading: Boolean,
+    error: String?,
+    onRefresh: () -> Unit
+) {
+    val riskColor = when (forecast?.riskLevel) {
+        WeatherRiskLevel.HIGH_RISK -> DifficultyHard
+        WeatherRiskLevel.CAUTION -> DifficultyModerate
+        WeatherRiskLevel.FAVORABLE -> DifficultyEasy
+        null -> MaterialTheme.colorScheme.primary
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Thermostat, contentDescription = null, tint = riskColor)
+                    Column {
+                        Text(
+                            text = "Clima en Cumbre (Open-Meteo)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val elevLabel = forecast?.elevationMeters?.let { "Ajustado a $it msnm" }
+                            ?: "Ajustado a la altura del sendero"
+                        Text(
+                            text = if (forecast?.isFromOfflineCache == true) "$elevLabel · Caché offline" else elevLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar clima", modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+
+            if (forecast != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "${forecast.currentTempC.roundToInt()}°C · ${forecast.conditionLabel}",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Sensación ${forecast.feelsLikeC.roundToInt()}°C · Humedad ${forecast.humidityPercent}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = riskColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = forecast.riskLevel.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = riskColor,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.Air, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = "Ráfagas ${forecast.maxGustsNext12h.roundToInt()} km/h",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.WaterDrop, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = "Lluvia ${forecast.maxRainProbNext12h}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Rounded.WbSunny, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.tertiary)
+                        Text(
+                            text = "UV ${forecast.maxUvNext12h.roundToInt()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                if (forecast.upcomingHours.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        forecast.upcomingHours.forEach { slot ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = slot.hourLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${slot.tempC.roundToInt()}°",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "💧${slot.rainProbPercent}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = forecast.mountaineerAdvice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (!error.isNullOrBlank()) {
+                Text(
+                    text = error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Text(
+                    text = "Consultando clima de montaña…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteCorridorOfflineCard(
+    defaultLayer: MapLayerType,
+    estimate: RouteCorridorEstimate,
+    activeProgress: OfflineDownloadProgress?,
+    onDownload: (MapLayerType) -> Unit,
+    onCancel: () -> Unit
+) {
+    var chosenLayer by remember(defaultLayer) { mutableStateOf(defaultLayer) }
+    val isBusy = activeProgress != null
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Mapa Offline Detallado de esta Ruta",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Zoom ${estimate.minZoom}–${estimate.maxZoom} sobre el corredor del sendero · ~${OfflineMapManager.formatBytes(estimate.estimatedBytes)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MapLayerType.entries.forEach { layer ->
+                    FilterChip(
+                        selected = chosenLayer == layer,
+                        onClick = { if (!isBusy) chosenLayer = layer },
+                        label = { Text(layer.title) }
+                    )
+                }
+            }
+
+            if (activeProgress != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        progress = { activeProgress.fraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(50))
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = activeProgress.statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = onCancel) { Text("Cancelar") }
+                    }
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = { onDownload(chosenLayer) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Descargar detalle offline (Z ${estimate.minZoom}–${estimate.maxZoom})", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 

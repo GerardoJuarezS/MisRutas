@@ -2,6 +2,8 @@ package com.softjuarez.misrutas.safety
 
 import com.softjuarez.misrutas.data.GeoMath
 import com.softjuarez.misrutas.data.TrackPoint
+import com.softjuarez.misrutas.data.TrailDifficulty
+import com.softjuarez.misrutas.data.TrailRoute
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -86,6 +88,32 @@ data class PolylineProximity(
     val nearestLon: Double,
     val bearingToTrailDegrees: Double
 )
+
+enum class DaylightSafetyStatus {
+    SAFE_DAYLIGHT,
+    TIGHT_LIGHT,
+    NIGHT_RISK
+}
+
+data class MountainTimePlan(
+    val estimatedMinutes: Int,
+    val recommendedWaterLiters: Double,
+    val solarInfo: SolarInfo,
+    val estimatedFinishMinutesOfDay: Int,
+    val latestSafeStartMinutesOfDay: Int,
+    val safetyStatus: DaylightSafetyStatus,
+    val summaryText: String
+) {
+    fun formatEstimatedDuration(): String {
+        val h = estimatedMinutes / 60
+        val m = estimatedMinutes % 60
+        return when {
+            h > 0 && m > 0 -> "${h}h ${m}m"
+            h > 0 -> "${h}h"
+            else -> "${m} min"
+        }
+    }
+}
 
 /**
  * Cálculos matemáticos 100% offline para seguridad en montaña en México:
@@ -295,5 +323,81 @@ object MountainMath {
             nearestLon = bestLon,
             bearingToTrailDegrees = bearingDegrees(lat, lon, bestLat, bestLon)
         )
+    }
+
+    /**
+     * Calcula el tiempo realista de montaña (fórmula alpina Naismith / MIDE considerando distancia,
+     * desnivel positivo/negativo, dificultad y altitud en México) y lo cruza contra la luz solar offline.
+     */
+    fun estimateMountainPlan(
+        route: TrailRoute,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): MountainTimePlan {
+        val distanceKm = (route.distanceMeters / 1000.0).coerceAtLeast(0.1)
+        val baseSpeedKmh = when (route.difficulty) {
+            TrailDifficulty.FACIL -> 4.2
+            TrailDifficulty.MODERADA -> 3.8
+            TrailDifficulty.DIFICIL -> 3.3
+            TrailDifficulty.EXPERTA -> 2.8
+        }
+        val horizontalHours = distanceKm / baseSpeedKmh
+        val climbHours = route.elevationGainMeters / 450.0
+        val steepDescentHours = (route.elevationLossMeters / 800.0) * 0.35
+
+        val maxAlt = route.maxAltitudeMeters ?: 0.0
+        val altitudeFactor = when {
+            maxAlt >= 4000.0 -> 1.28
+            maxAlt >= 3000.0 -> 1.14
+            else -> 1.0
+        }
+        // Incluye ~15% de margen realista para hidratación, fotos y descansos
+        val totalHours = ((horizontalHours + climbHours + steepDescentHours) * altitudeFactor * 1.15)
+            .coerceAtLeast(0.25)
+        val estimatedMinutes = (totalHours * 60.0).roundToInt().coerceAtLeast(15)
+
+        // Hidratación recomendada: ~0.55 L/hora + ajuste ligero por altitud
+        val rawWater = totalHours * (if (maxAlt >= 3000.0) 0.65 else 0.55)
+        val waterLiters = (kotlin.math.ceil(rawWater * 2.0) / 2.0).coerceIn(1.0, 6.0)
+
+        val anchor = route.points.firstOrNull()
+        val solar = computeSolarInfo(
+            latitude = anchor?.latitude ?: 19.4326,
+            longitude = anchor?.longitude ?: -99.1332,
+            timeMillis = nowMillis,
+            timeZone = timeZone
+        )
+
+        val finishMin = solar.currentMinutesOfDay + estimatedMinutes
+        val latestSafeStart = (solar.sunsetMinutesOfDay - estimatedMinutes - 20).coerceIn(300, 1140)
+        val marginBeforeSunset = solar.sunsetMinutesOfDay - finishMin
+
+        val (status, summary) = when {
+            solar.isNight -> DaylightSafetyStatus.NIGHT_RISK to
+                "Ahora es de noche. Mañana la hora límite recomendada para salir y terminar con sol es ${solar.formatMinutes(latestSafeStart)}."
+            marginBeforeSunset >= 45 -> DaylightSafetyStatus.SAFE_DAYLIGHT to
+                "Si sales ahora terminarías aprox. a las ${solar.formatMinutes(finishMin)} (con ${formatShortHm(marginBeforeSunset)} de luz solar de margen)."
+            marginBeforeSunset >= -15 -> DaylightSafetyStatus.TIGHT_LIGHT to
+                "Terminarías justo al atardecer (${solar.formatMinutes(finishMin)}). Lleva linterna frontal obligatoria."
+            else -> DaylightSafetyStatus.NIGHT_RISK to
+                "⚠️ Anochecería en ruta (terminarías aprox. ${solar.formatMinutes(finishMin)}, atardecer ${solar.formatMinutes(solar.sunsetMinutesOfDay)}). Sal antes de las ${solar.formatMinutes(latestSafeStart)} o lleva equipo nocturno."
+        }
+
+        return MountainTimePlan(
+            estimatedMinutes = estimatedMinutes,
+            recommendedWaterLiters = waterLiters,
+            solarInfo = solar,
+            estimatedFinishMinutesOfDay = finishMin,
+            latestSafeStartMinutesOfDay = latestSafeStart,
+            safetyStatus = status,
+            summaryText = summary
+        )
+    }
+
+    private fun formatShortHm(totalMinutes: Int): String {
+        val m = totalMinutes.coerceAtLeast(0)
+        val h = m / 60
+        val rem = m % 60
+        return if (h > 0) "${h}h ${rem}m" else "${rem} min"
     }
 }

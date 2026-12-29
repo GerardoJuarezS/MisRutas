@@ -350,12 +350,24 @@ fun MisRutasApp(
             )
         }
 
-        // Hoja de detalles completos de una ruta + perfil de elevación + GPX
+        // Hoja de detalles completos de una ruta + clima de cumbre + tiempo MIDE + mapa offline detallado + GPX
         uiState.detailRoute?.let { route ->
             val isSaved = uiState.savedRoutes.any { it.id == route.id }
+            val corridorEst = remember(route.id, route.points.size) {
+                viewModel.estimateRouteCorridor(route)
+            }
             RouteDetailSheet(
                 route = route,
                 isUserSaved = isSaved,
+                defaultMapLayer = uiState.preferences.mapLayer,
+                corridorEstimate = corridorEst,
+                offlineDownloadProgress = uiState.offlineDownloadProgress,
+                summitWeather = uiState.detailWeather,
+                isLoadingWeather = uiState.isLoadingDetailWeather,
+                weatherError = uiState.detailWeatherError,
+                onRefreshWeather = { viewModel.loadRouteSummitWeather(route) },
+                onDownloadRouteOffline = { layer -> viewModel.downloadRouteCorridorOffline(route, layer) },
+                onCancelOfflineDownload = viewModel::cancelOfflineMapTransfer,
                 onDismiss = viewModel::closeRouteDetail,
                 onViewOnMap = { viewModel.viewRouteOnMap(route) },
                 onFollowRoute = {
