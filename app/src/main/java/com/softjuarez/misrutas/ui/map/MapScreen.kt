@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.FiberManualRecord
@@ -102,6 +103,7 @@ fun MapScreen(
     onSelectSearchPlace: (MexicoPlaceResult) -> Unit,
     onClearSearchPin: () -> Unit,
     onOpenLayersSheet: () -> Unit,
+    onOpenOfflineMapsSheet: () -> Unit,
     onOpenSafetySheet: () -> Unit,
     onRequestMyLocation: () -> Unit,
     onCenterMexico: () -> Unit,
@@ -135,9 +137,10 @@ fun MapScreen(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Mapa Open Source a pantalla completa (Satelital / OpenTopoMap / OpenStreetMap / CyclOSM)
+        // Mapa Open Source a pantalla completa (Offline .map/.mbtiles o Online Satelital/Topo/OSM/CyclOSM)
         OsmTrailMapView(
             mapLayer = uiState.preferences.mapLayer,
+            activeOfflineMap = uiState.activeOfflineMap,
             routeAvatar = uiState.preferences.routeAvatar,
             hasLocationPermission = hasLocationPermission,
             recordingPoints = recordingState.points,
@@ -244,6 +247,39 @@ fun MapScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onTertiary
                         )
+                    }
+                }
+            }
+
+            // Banner de Modo Offline activo (.map / .mbtiles)
+            AnimatedVisibility(visible = uiState.activeOfflineMap != null) {
+                uiState.activeOfflineMap?.let { offline ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.clickable(onClick = onOpenOfflineMapsSheet)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "MODO OFFLINE · ${offline.displayName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -405,7 +441,9 @@ fun MapScreen(
                 modifier = Modifier.align(Alignment.Start)
             ) {
                 Text(
-                    text = uiState.preferences.mapLayer.attribution,
+                    text = uiState.activeOfflineMap?.let {
+                        "Mapa Offline (${it.format.badge}) · © OpenStreetMap"
+                    } ?: uiState.preferences.mapLayer.attribution,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)

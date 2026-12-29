@@ -30,6 +30,10 @@ import com.softjuarez.misrutas.location.TrailRecordingManager
 import com.softjuarez.misrutas.location.TrailRecordingService
 import com.softjuarez.misrutas.network.MexicoNominatimSearch
 import com.softjuarez.misrutas.network.MexicoPlaceResult
+import com.softjuarez.misrutas.offline.LocalOfflineMap
+import com.softjuarez.misrutas.offline.OfflineCatalogPackage
+import com.softjuarez.misrutas.offline.OfflineDownloadProgress
+import com.softjuarez.misrutas.offline.OfflineMapManager
 import com.softjuarez.misrutas.safety.EmergencyWhistlePlayer
 import com.softjuarez.misrutas.safety.MountainMath
 import com.softjuarez.misrutas.safety.MountainSensorState
@@ -131,16 +135,24 @@ data class MisRutasUiState(
     val isSearchActive: Boolean = false,
     val searchedPin: MexicoPlaceResult? = null,
     val tileCacheSizeBytes: Long = 0L,
+    val localOfflineMaps: List<LocalOfflineMap> = emptyList(),
+    val activeOfflineMap: LocalOfflineMap? = null,
+    val offlineDownloadProgress: OfflineDownloadProgress? = null,
     val snackbarMessage: String? = null
 )
 
 class MisRutasViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = TrailRepository(application)
+    private val offlineMapManager = OfflineMapManager(application)
     private val sensorsController = MountainSensorsController(application)
     private val sosTorchController = SosTorchController(application)
     private val whistlePlayer = EmergencyWhistlePlayer()
     private var videoGenerationJob: Job? = null
+    private var offlineDownloadJob: Job? = null
+
+    val offlineCatalogPackages: List<OfflineCatalogPackage>
+        get() = offlineMapManager.mexicoDownloadCatalog
     private var lastOffTrackAlertMillis: Long = 0L
     private var lastStormAlertLevel: StormAlertLevel = StormAlertLevel.CALIBRATING
 
@@ -161,7 +173,17 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val routes = repository.loadSavedRoutes()
             val cacheBytes = repository.getTileCacheSizeBytes()
-            _uiState.update { it.copy(savedRoutes = routes, tileCacheSizeBytes = cacheBytes) }
+            val offlineMaps = offlineMapManager.listLocalMaps()
+            val savedActiveName = _uiState.value.preferences.activeOfflineMapFileName
+            val activeMap = offlineMaps.firstOrNull { it.fileName == savedActiveName }
+            _uiState.update {
+                it.copy(
+                    savedRoutes = routes,
+                    tileCacheSizeBytes = cacheBytes,
+                    localOfflineMaps = offlineMaps,
+                    activeOfflineMap = activeMap
+                )
+            }
         }
 
         // Observa brújula y barómetro de tormentas en vivo
@@ -236,9 +258,137 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setMapLayer(layer: MapLayerType) {
-        val updated = _uiState.value.preferences.copy(mapLayer = layer)
+        val updated = _uiState.value.preferences.copy(
+            mapLayer = layer,
+            activeOfflineMapFileName = null
+        )
         repository.savePreferences(updated)
-        _uiState.update { it.copy(preferences = updated) }
+        _uiState.update { it.copy(preferences = updated, activeOfflineMap = null) }
+    }
+
+    // --- Mapas Offline Locales (Mapsforge .map / .zip / .mbtiles) ---
+
+    fun refreshOfflineMaps() {
+        viewModelScope.launch {
+            val maps = offlineMapManager.listLocalMaps()
+            val activeName = _uiState.value.preferences.activeOfflineMapFileName
+            _uiState.update {
+                it.copy(
+                    localOfflineMaps = maps,
+                    activeOfflineMap = maps.firstOrNull { m -> m.fileName == activeName }
+                )
+            }
+        }
+    }
+
+    fun activateOfflineMap(map: LocalOfflineMap?) {
+        val updated = _uiState.value.preferences.copy(activeOfflineMapFileName = map?.fileName)
+        repository.savePreferences(updated)
+        _uiState.update {
+            it.copy(
+                preferences = updated,
+                activeOfflineMap = map,
+                snackbarMessage = if (map != null) {
+                    "Modo Offline activo: ${map.displayName}"
+                } else {
+                    "Mapa en modo Online (${updated.mapLayer.title})"
+                }
+            )
+        }
+    }
+
+    fun downloadOfflinePackage(pkg: OfflineCatalogPackage) {
+        if (offlineDownloadJob?.isActive == true) return
+        offlineDownloadJob = viewModelScope.launch {
+            val result = offlineMapManager.downloadCatalogPackage(pkg) { progress ->
+                _uiState.update { it.copy(offlineDownloadProgress = progress) }
+            }
+            result.onSuccess { localMap ->
+                val maps = offlineMapManager.listLocalMaps()
+                val updatedPrefs = _uiState.value.preferences.copy(activeOfflineMapFileName = localMap.fileName)
+                repository.savePreferences(updatedPrefs)
+                _uiState.update {
+                    it.copy(
+                        preferences = updatedPrefs,
+                        localOfflineMaps = maps,
+                        activeOfflineMap = localMap,
+                        offlineDownloadProgress = null,
+                        snackbarMessage = "Mapa offline \"${localMap.displayName}\" descargado y activado"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        offlineDownloadProgress = null,
+                        snackbarMessage = "Error al descargar mapa: ${err.localizedMessage ?: "verifica tu conexión"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun importOfflineMapUri(uri: Uri) {
+        if (offlineDownloadJob?.isActive == true) return
+        offlineDownloadJob = viewModelScope.launch {
+            val result = offlineMapManager.importOfflineMapFromUri(uri) { progress ->
+                _uiState.update { it.copy(offlineDownloadProgress = progress) }
+            }
+            result.onSuccess { localMap ->
+                val maps = offlineMapManager.listLocalMaps()
+                val updatedPrefs = _uiState.value.preferences.copy(activeOfflineMapFileName = localMap.fileName)
+                repository.savePreferences(updatedPrefs)
+                _uiState.update {
+                    it.copy(
+                        preferences = updatedPrefs,
+                        localOfflineMaps = maps,
+                        activeOfflineMap = localMap,
+                        offlineDownloadProgress = null,
+                        snackbarMessage = "Mapa offline \"${localMap.displayName}\" listo para modo avión"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        offlineDownloadProgress = null,
+                        snackbarMessage = err.localizedMessage ?: "No se pudo importar el mapa offline"
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelOfflineMapTransfer() {
+        offlineDownloadJob?.cancel()
+        offlineDownloadJob = null
+        _uiState.update {
+            it.copy(
+                offlineDownloadProgress = null,
+                snackbarMessage = "Descarga / importación cancelada"
+            )
+        }
+    }
+
+    fun deleteOfflineMap(map: LocalOfflineMap) {
+        viewModelScope.launch {
+            offlineMapManager.deleteLocalMap(map.fileName)
+            val maps = offlineMapManager.listLocalMaps()
+            val wasActive = _uiState.value.activeOfflineMap?.fileName == map.fileName
+            val updatedPrefs = if (wasActive) {
+                _uiState.value.preferences.copy(activeOfflineMapFileName = null).also {
+                    repository.savePreferences(it)
+                }
+            } else {
+                _uiState.value.preferences
+            }
+            _uiState.update {
+                it.copy(
+                    preferences = updatedPrefs,
+                    localOfflineMaps = maps,
+                    activeOfflineMap = if (wasActive) null else it.activeOfflineMap,
+                    snackbarMessage = "Mapa offline eliminado"
+                )
+            }
+        }
     }
 
     fun setRouteAvatar(avatar: RouteAvatar) {

@@ -34,12 +34,20 @@ import com.softjuarez.misrutas.data.TrackPoint
 import com.softjuarez.misrutas.data.TrailRoute
 import com.softjuarez.misrutas.data.TrailWaypoint
 import com.softjuarez.misrutas.network.MexicoPlaceResult
+import com.softjuarez.misrutas.offline.LocalOfflineMap
+import com.softjuarez.misrutas.offline.OfflineMapFormat
 import com.softjuarez.misrutas.ui.components.AvatarCanvasDrawer
 import com.softjuarez.misrutas.viewmodel.MapCameraCommand
 import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.mapsforge.MapsForgeTileProvider
+import org.osmdroid.mapsforge.MapsForgeTileSource
+import org.osmdroid.tileprovider.MapTileProviderBasic
+import org.osmdroid.tileprovider.modules.OfflineTileProvider
+import org.osmdroid.tileprovider.tilesource.FileBasedTileSource
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.tileprovider.util.SimpleRegisterReceiver
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
@@ -200,6 +208,7 @@ private fun createKilometerBadgeDrawable(
 @Composable
 fun OsmTrailMapView(
     mapLayer: MapLayerType,
+    activeOfflineMap: LocalOfflineMap?,
     routeAvatar: RouteAvatar,
     hasLocationPermission: Boolean,
     recordingPoints: List<TrackPoint>,
@@ -229,7 +238,7 @@ fun OsmTrailMapView(
 
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
     var myLocationOverlayRef by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
-    var currentAppliedLayer by remember { mutableStateOf<MapLayerType?>(null) }
+    var currentAppliedSourceKey by remember { mutableStateOf<String?>(null) }
     var lastHandledCommandId by remember { mutableStateOf<Long?>(null) }
 
     val mapView = remember {
@@ -251,7 +260,7 @@ fun OsmTrailMapView(
             setTileSource(buildTileSource(mapLayer))
             controller.setZoom(MexicoBounds.DEFAULT_ZOOM)
             controller.setCenter(GeoPoint(MexicoBounds.CENTER_LAT, MexicoBounds.CENTER_LON))
-            currentAppliedLayer = mapLayer
+            currentAppliedSourceKey = "online:${mapLayer.id}"
         }
     }
 
@@ -293,13 +302,71 @@ fun OsmTrailMapView(
         }
     }
 
-    // Actualiza la capa de mapa open-source cuando el usuario cambia entre OpenTopoMap / OSM / CyclOSM
-    LaunchedEffect(mapLayer) {
-        if (currentAppliedLayer != mapLayer) {
-            mapView.setTileSource(buildTileSource(mapLayer))
-            currentAppliedLayer = mapLayer
-            mapView.invalidate()
+    // Actualiza la capa de mapa: cambia entre Mapas Offline locales (.map / .mbtiles) y capas Online
+    LaunchedEffect(mapLayer, activeOfflineMap?.filePath) {
+        val desiredKey = if (activeOfflineMap != null && activeOfflineMap.file.exists()) {
+            "offline:${activeOfflineMap.filePath}"
+        } else {
+            "online:${mapLayer.id}"
         }
+        if (currentAppliedSourceKey == desiredKey) return@LaunchedEffect
+
+        val oldProvider = mapView.tileProvider
+        if (activeOfflineMap != null && activeOfflineMap.file.exists()) {
+            val appliedOffline = runCatching {
+                when (activeOfflineMap.format) {
+                    OfflineMapFormat.MAPSFORGE_VECTOR -> {
+                        val mfSource = MapsForgeTileSource.createFromFiles(arrayOf(activeOfflineMap.file))
+                        val mfProvider = MapsForgeTileProvider(
+                            SimpleRegisterReceiver(context.applicationContext),
+                            mfSource,
+                            null
+                        )
+                        mapView.setUseDataConnection(false)
+                        mapView.tileProvider = mfProvider
+                        mapView.setTileSource(mfSource)
+                    }
+
+                    OfflineMapFormat.MBTILES_ARCHIVE,
+                    OfflineMapFormat.SQLITE_ARCHIVE -> {
+                        val offlineProvider = OfflineTileProvider(
+                            SimpleRegisterReceiver(context.applicationContext),
+                            arrayOf(activeOfflineMap.file)
+                        )
+                        mapView.setUseDataConnection(false)
+                        mapView.tileProvider = offlineProvider
+                        val sourceName = offlineProvider.archives
+                            ?.firstOrNull()
+                            ?.tileSources
+                            ?.firstOrNull()
+                        if (!sourceName.isNullOrBlank()) {
+                            mapView.setTileSource(FileBasedTileSource.getSource(sourceName))
+                        }
+                    }
+                }
+                true
+            }.getOrDefault(false)
+
+            if (appliedOffline) {
+                runCatching { oldProvider?.detach() }
+                currentAppliedSourceKey = desiredKey
+                mapView.invalidate()
+                return@LaunchedEffect
+            }
+        }
+
+        // Respaldo / modo online normal
+        val onlineSource = buildTileSource(mapLayer)
+        val wasOffline = currentAppliedSourceKey?.startsWith("offline:") == true
+        if (wasOffline) {
+            val onlineProvider = MapTileProviderBasic(context.applicationContext, onlineSource)
+            mapView.tileProvider = onlineProvider
+            runCatching { oldProvider?.detach() }
+        }
+        mapView.setUseDataConnection(true)
+        mapView.setTileSource(onlineSource)
+        currentAppliedSourceKey = "online:${mapLayer.id}"
+        mapView.invalidate()
     }
 
     // Habilita o deshabilita el punto azul de ubicación GPS

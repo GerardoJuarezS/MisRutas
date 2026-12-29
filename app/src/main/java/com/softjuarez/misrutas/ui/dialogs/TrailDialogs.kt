@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
@@ -677,8 +678,11 @@ fun RouteDetailSheet(
 fun MapLayerAndSettingsSheet(
     preferences: AppPreferences,
     tileCacheSizeBytes: Long,
+    offlineMapsCount: Int,
+    activeOfflineMapName: String?,
     onDismiss: () -> Unit,
     onSelectMapLayer: (MapLayerType) -> Unit,
+    onOpenOfflineMaps: () -> Unit,
     onSelectRouteAvatar: (RouteAvatar) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
@@ -714,6 +718,58 @@ fun MapLayerAndSettingsSheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
+            }
+
+            // Acceso destacado a Mapas Offline (.map / .mbtiles) para modo avión
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (activeOfflineMapName != null) {
+                    MaterialTheme.colorScheme.tertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondaryContainer
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onDismiss()
+                        onOpenOfflineMaps()
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        tint = if (activeOfflineMapName != null) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (activeOfflineMapName != null) {
+                                "Modo Offline activo: $activeOfflineMapName"
+                            } else {
+                                "Mapas Offline (Modo Avión)"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (offlineMapsCount > 0) {
+                                "$offlineMapsCount mapas locales (.map / .mbtiles) · Toca para administrar"
+                            } else {
+                                "Descarga México completo (.map) o importa .mbtiles locales"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             // Selector de capa open-source

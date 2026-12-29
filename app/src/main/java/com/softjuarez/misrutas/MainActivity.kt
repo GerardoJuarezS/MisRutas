@@ -41,6 +41,7 @@ import com.softjuarez.misrutas.ui.dialogs.RouteDetailSheet
 import com.softjuarez.misrutas.ui.dialogs.SaveDraftDialog
 import com.softjuarez.misrutas.ui.explore.MexicoExploreScreen
 import com.softjuarez.misrutas.ui.map.MapScreen
+import com.softjuarez.misrutas.ui.offline.OfflineMapsSheet
 import com.softjuarez.misrutas.ui.routes.MyRoutesScreen
 import com.softjuarez.misrutas.ui.safety.MountainSafetySheet
 import com.softjuarez.misrutas.ui.theme.MisRutasTheme
@@ -69,6 +70,7 @@ fun MisRutasApp(
 
     val snackbarHostState = remember { SnackbarHostState() }
     var showLayersAndSettings by remember { mutableStateOf(false) }
+    var showOfflineMapsSheet by remember { mutableStateOf(false) }
     var showSafetySheet by remember { mutableStateOf(false) }
 
     var hasLocationPermission by remember {
@@ -193,6 +195,10 @@ fun MisRutasApp(
                         onOpenLayersSheet = {
                             viewModel.refreshCacheSize()
                             showLayersAndSettings = true
+                        },
+                        onOpenOfflineMapsSheet = {
+                            viewModel.refreshOfflineMaps()
+                            showOfflineMapsSheet = true
                         },
                         onOpenSafetySheet = {
                             viewModel.refreshDeviceLocationForSafety(context)
@@ -358,13 +364,35 @@ fun MisRutasApp(
             )
         }
 
+        // Hoja de gestión de Mapas Offline (.map Mapsforge / .zip OpenAndroMaps / .mbtiles)
+        if (showOfflineMapsSheet) {
+            OfflineMapsSheet(
+                localMaps = uiState.localOfflineMaps,
+                activeOfflineMap = uiState.activeOfflineMap,
+                catalogPackages = viewModel.offlineCatalogPackages,
+                downloadProgress = uiState.offlineDownloadProgress,
+                onDismiss = { showOfflineMapsSheet = false },
+                onActivateOfflineMap = viewModel::activateOfflineMap,
+                onDeleteOfflineMap = viewModel::deleteOfflineMap,
+                onDownloadCatalogPackage = viewModel::downloadOfflinePackage,
+                onCancelDownload = viewModel::cancelOfflineMapTransfer,
+                onImportOfflineUri = viewModel::importOfflineMapUri
+            )
+        }
+
         // Hoja de capas Open Source, Material You y caché offline
         if (showLayersAndSettings) {
             MapLayerAndSettingsSheet(
                 preferences = uiState.preferences,
                 tileCacheSizeBytes = uiState.tileCacheSizeBytes,
+                offlineMapsCount = uiState.localOfflineMaps.size,
+                activeOfflineMapName = uiState.activeOfflineMap?.displayName,
                 onDismiss = { showLayersAndSettings = false },
                 onSelectMapLayer = viewModel::setMapLayer,
+                onOpenOfflineMaps = {
+                    viewModel.refreshOfflineMaps()
+                    showOfflineMapsSheet = true
+                },
                 onSelectRouteAvatar = viewModel::setRouteAvatar,
                 onToggleDynamicColor = viewModel::setDynamicColor,
                 onSelectThemeMode = viewModel::setThemeMode,

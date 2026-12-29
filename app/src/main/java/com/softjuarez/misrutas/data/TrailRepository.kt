@@ -18,7 +18,8 @@ data class AppPreferences(
     val emergencyContactName: String = "",
     val emergencyContactPhone: String = "",
     val offTrackAlertEnabled: Boolean = true,
-    val offTrackThresholdMeters: Int = 50
+    val offTrackThresholdMeters: Int = 50,
+    val activeOfflineMapFileName: String? = null
 )
 
 class TrailRepository(private val context: Context) {
@@ -39,6 +40,7 @@ class TrailRepository(private val context: Context) {
         val contactPhone = prefs.getString("emergency_contact_phone", "").orEmpty()
         val offTrackEnabled = prefs.getBoolean("off_track_alert_enabled", true)
         val offTrackThreshold = prefs.getInt("off_track_threshold_m", 50)
+        val activeOfflineMap = prefs.getString("active_offline_map_file", null)
         return AppPreferences(
             dynamicColor = dynamic,
             themeMode = themeMode,
@@ -47,7 +49,8 @@ class TrailRepository(private val context: Context) {
             emergencyContactName = contactName,
             emergencyContactPhone = contactPhone,
             offTrackAlertEnabled = offTrackEnabled,
-            offTrackThresholdMeters = offTrackThreshold
+            offTrackThresholdMeters = offTrackThreshold,
+            activeOfflineMapFileName = activeOfflineMap
         )
     }
 
@@ -61,6 +64,7 @@ class TrailRepository(private val context: Context) {
             .putString("emergency_contact_phone", appPrefs.emergencyContactPhone)
             .putBoolean("off_track_alert_enabled", appPrefs.offTrackAlertEnabled)
             .putInt("off_track_threshold_m", appPrefs.offTrackThresholdMeters)
+            .putString("active_offline_map_file", appPrefs.activeOfflineMapFileName)
             .apply()
     }
 

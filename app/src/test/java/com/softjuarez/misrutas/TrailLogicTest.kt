@@ -6,6 +6,8 @@ import com.softjuarez.misrutas.data.MEXICAN_STATES
 import com.softjuarez.misrutas.data.MexicoBounds
 import com.softjuarez.misrutas.data.MexicoTrailCatalog
 import com.softjuarez.misrutas.data.TrackPoint
+import com.softjuarez.misrutas.offline.OfflineMapFormat
+import com.softjuarez.misrutas.offline.OfflineMapManager
 import com.softjuarez.misrutas.safety.MountainMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -125,5 +127,13 @@ class TrailLogicTest {
         assertNotNull(prox)
         assertTrue("Expected ~105m, got ${prox!!.distanceMeters}", prox.distanceMeters in 90.0..120.0)
         assertEquals("O", MountainMath.cardinalDirectionEs(prox.bearingToTrailDegrees))
+    }
+
+    @Test
+    fun offlineMapFormatDetectionSupportsMapsforgeAndMbtiles() {
+        assertEquals(OfflineMapFormat.MAPSFORGE_VECTOR, OfflineMapManager.detectFormat("mexico_v5.map"))
+        assertEquals(OfflineMapFormat.MBTILES_ARCHIVE, OfflineMapManager.detectFormat("izta_popo.mbtiles"))
+        assertEquals(OfflineMapFormat.SQLITE_ARCHIVE, OfflineMapManager.detectFormat("nevado.sqlite"))
+        assertEquals("360.0 MB", OfflineMapManager.formatBytes(360L * 1024L * 1024L))
     }
 }

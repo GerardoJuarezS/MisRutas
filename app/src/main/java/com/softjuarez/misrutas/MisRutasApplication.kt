@@ -1,12 +1,17 @@
 package com.softjuarez.misrutas
 
 import android.app.Application
+import org.mapsforge.map.android.graphics.AndroidGraphicFactory
 import org.osmdroid.config.Configuration
 import java.io.File
 
 class MisRutasApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Inicializa el motor vectorial Mapsforge una sola vez para mapas offline (.map)
+        runCatching {
+            AndroidGraphicFactory.createInstance(this)
+        }
         configureOsmdroid()
     }
 
