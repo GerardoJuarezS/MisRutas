@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.SatelliteAlt
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
@@ -324,6 +325,7 @@ fun RouteDetailSheet(
     onFollowRoute: () -> Unit,
     onOpenVideoStudio: () -> Unit,
     onShareGpx: () -> Unit,
+    onSaveGpxFile: () -> Unit,
     onSaveCatalogCopy: () -> Unit,
     onEditRoute: (name: String, state: String, difficulty: TrailDifficulty, notes: String) -> Unit,
     onDeleteRoute: () -> Unit
@@ -576,7 +578,7 @@ fun RouteDetailSheet(
 
             HorizontalDivider()
 
-            // Acciones secundarias (GPX, guardar copia, editar, eliminar)
+            // Acciones GPX (Compartir + Guardar archivo .gpx en el teléfono)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -588,9 +590,24 @@ fun RouteDetailSheet(
                 ) {
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Exportar GPX")
+                    Text("Compartir GPX")
                 }
+                OutlinedButton(
+                    onClick = onSaveGpxFile,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Guardar .GPX")
+                }
+            }
 
+            // Acciones de edición / copia
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (isUserSaved) {
                     OutlinedButton(
                         onClick = { showEditDialog = true },
@@ -599,7 +616,7 @@ fun RouteDetailSheet(
                     ) {
                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Editar")
+                        Text("Editar ruta")
                     }
                 } else {
                     FilledTonalButton(
@@ -609,7 +626,7 @@ fun RouteDetailSheet(
                     ) {
                         Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Guardar copia")
+                        Text("Guardar copia en Mis Rutas")
                     }
                 }
             }

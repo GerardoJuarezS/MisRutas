@@ -2,8 +2,10 @@ package com.softjuarez.misrutas
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,6 +37,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.softjuarez.misrutas.data.GpxHelper
+import com.softjuarez.misrutas.data.TrailRoute
 import com.softjuarez.misrutas.ui.dialogs.AddWaypointDialog
 import com.softjuarez.misrutas.ui.dialogs.MapLayerAndSettingsSheet
 import com.softjuarez.misrutas.ui.dialogs.RouteDetailSheet
@@ -50,17 +54,46 @@ import com.softjuarez.misrutas.viewmodel.MainTab
 import com.softjuarez.misrutas.viewmodel.MisRutasViewModel
 
 class MainActivity : ComponentActivity() {
+
+    private var incomingGpxUri by mutableStateOf<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        incomingGpxUri = extractIncomingGpxUri(intent)
         setContent {
-            MisRutasApp()
+            MisRutasApp(
+                incomingGpxUri = incomingGpxUri,
+                onIncomingGpxConsumed = { incomingGpxUri = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractIncomingGpxUri(intent)?.let { uri ->
+            incomingGpxUri = uri
+        }
+    }
+
+    private fun extractIncomingGpxUri(intent: Intent?): Uri? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            Intent.ACTION_SEND -> {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            else -> null
         }
     }
 }
 
 @Composable
 fun MisRutasApp(
+    incomingGpxUri: Uri? = null,
+    onIncomingGpxConsumed: () -> Unit = {},
     viewModel: MisRutasViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -98,6 +131,23 @@ fun MisRutasApp(
         if (uri != null) {
             viewModel.importGpxUri(context, uri)
         }
+    }
+
+    var pendingRouteToSaveGpx by remember { mutableStateOf<TrailRoute?>(null) }
+    val gpxExportFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/gpx+xml")
+    ) { uri ->
+        val route = pendingRouteToSaveGpx
+        pendingRouteToSaveGpx = null
+        if (uri != null && route != null) {
+            viewModel.saveRouteAsGpxToUri(context, uri, route)
+        }
+    }
+
+    LaunchedEffect(incomingGpxUri) {
+        val uri = incomingGpxUri ?: return@LaunchedEffect
+        viewModel.importGpxUri(context, uri)
+        onIncomingGpxConsumed()
     }
 
     var pendingLiveKmForMedia by remember { mutableStateOf<Int?>(null) }
@@ -314,6 +364,10 @@ fun MisRutasApp(
                 },
                 onOpenVideoStudio = { viewModel.openVideoStudio(route) },
                 onShareGpx = { viewModel.shareRouteAsGpx(context, route) },
+                onSaveGpxFile = {
+                    pendingRouteToSaveGpx = route
+                    gpxExportFileLauncher.launch(GpxHelper.suggestedGpxFileName(route))
+                },
                 onSaveCatalogCopy = {
                     viewModel.saveCatalogCopy(route)
                     viewModel.closeRouteDetail()

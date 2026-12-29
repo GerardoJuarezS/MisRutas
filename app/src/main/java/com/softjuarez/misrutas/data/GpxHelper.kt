@@ -80,13 +80,23 @@ object GpxHelper {
         return sb.toString()
     }
 
-    fun exportAndShareGpx(context: Context, route: TrailRoute): Result<Unit> = runCatching {
-        val gpxDir = File(context.cacheDir, "gpx").apply { if (!exists()) mkdirs() }
+    fun suggestedGpxFileName(route: TrailRoute): String {
         val safeName = route.name
             .replace(Regex("[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]+"), "_")
             .trim('_')
             .ifBlank { "ruta_mexico" }
-        val gpxFile = File(gpxDir, "$safeName.gpx")
+        return "$safeName.gpx"
+    }
+
+    fun saveGpxToUri(context: Context, destinationUri: Uri, route: TrailRoute): Result<Unit> = runCatching {
+        context.contentResolver.openOutputStream(destinationUri)?.use { out ->
+            out.write(toGpxXml(route).toByteArray(Charsets.UTF_8))
+        } ?: error("No se pudo escribir el archivo GPX en la ubicación seleccionada")
+    }
+
+    fun exportAndShareGpx(context: Context, route: TrailRoute): Result<Unit> = runCatching {
+        val gpxDir = File(context.cacheDir, "gpx").apply { if (!exists()) mkdirs() }
+        val gpxFile = File(gpxDir, suggestedGpxFileName(route))
         gpxFile.writeText(toGpxXml(route), Charsets.UTF_8)
 
         val uri: Uri = FileProvider.getUriForFile(
@@ -141,10 +151,10 @@ object GpxHelper {
             while (eventType != XmlPullParser.END_DOCUMENT) {
                 when (eventType) {
                     XmlPullParser.START_TAG -> {
-                        currentTag = parser.name.lowercase(Locale.US)
+                        currentTag = parser.name.substringAfter(':').lowercase(Locale.US)
                         when (currentTag) {
                             "metadata" -> inMetadata = true
-                            "trk" -> inTrk = true
+                            "trk", "rte" -> inTrk = true
                             "trkpt", "rtept" -> {
                                 inTrkPt = true
                                 currentLat = parser.getAttributeValue(null, "lat")?.toDoubleOrNull() ?: 0.0
@@ -170,9 +180,7 @@ object GpxHelper {
                                 inTrkPt -> when (currentTag) {
                                     "ele" -> currentEle = text.toDoubleOrNull()
                                     "time" -> {
-                                        currentTime = runCatching {
-                                            formatter.parse(text)?.time
-                                        }.getOrNull() ?: currentTime
+                                        currentTime = parseIsoTimestamp(text, formatter) ?: currentTime
                                     }
                                 }
                                 inWpt -> when (currentTag) {
@@ -194,9 +202,9 @@ object GpxHelper {
                     }
 
                     XmlPullParser.END_TAG -> {
-                        when (parser.name.lowercase(Locale.US)) {
+                        when (parser.name.substringAfter(':').lowercase(Locale.US)) {
                             "metadata" -> inMetadata = false
-                            "trk" -> inTrk = false
+                            "trk", "rte" -> inTrk = false
                             "trkpt", "rtept" -> {
                                 if (inTrkPt && (currentLat != 0.0 || currentLon != 0.0)) {
                                     points.add(
@@ -250,6 +258,15 @@ object GpxHelper {
                 durationMillis = duration
             )
         }
+
+    private fun parseIsoTimestamp(raw: String, utcFormatter: SimpleDateFormat): Long? {
+        return runCatching {
+            val cleaned = raw.replace(Regex("\\.\\d+"), "")
+            utcFormatter.parse(cleaned)?.time
+        }.getOrNull() ?: runCatching {
+            java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli()
+        }.getOrNull()
+    }
 
     private fun escapeXml(input: String): String {
         return input

@@ -1271,6 +1271,18 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun saveRouteAsGpxToUri(context: Context, destinationUri: Uri, route: TrailRoute) {
+        viewModelScope.launch {
+            GpxHelper.saveGpxToUri(context, destinationUri, route)
+                .onSuccess {
+                    showMessage("Archivo GPX de \"${route.name}\" guardado correctamente")
+                }
+                .onFailure { err ->
+                    showMessage("No se pudo guardar el archivo GPX: ${err.localizedMessage}")
+                }
+        }
+    }
+
     private fun resolveFileName(context: Context, uri: Uri): String? {
         return runCatching {
             context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
