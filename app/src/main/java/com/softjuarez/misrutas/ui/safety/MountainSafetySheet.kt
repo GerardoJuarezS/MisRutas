@@ -2,6 +2,7 @@ package com.softjuarez.misrutas.ui.safety
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,8 +81,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.softjuarez.misrutas.data.AppPreferences
 import com.softjuarez.misrutas.data.GeoMath
+import com.softjuarez.misrutas.safety.MexicoRescueDirectory
 import com.softjuarez.misrutas.safety.MountainMath
+import com.softjuarez.misrutas.safety.MountainRescueZone
 import com.softjuarez.misrutas.safety.PressureSample
+import com.softjuarez.misrutas.safety.RescueContact
 import com.softjuarez.misrutas.safety.SolarInfo
 import com.softjuarez.misrutas.safety.SosActions
 import com.softjuarez.misrutas.safety.StormAlertLevel
@@ -439,7 +444,24 @@ fun MountainSafetySheet(
                 }
             }
 
-            // 2. TARJETA BRÚJULA Y BACKTRACK (VOLVER AL INICIO)
+            // 2. DIRECTORIO DE RESCATISTAS POR MONTAÑA DE MÉXICO (MARCACIÓN DIRECTA OFFLINE)
+            MountainRescuersDirectoryCard(
+                referenceLat = safetyState.referenceLat,
+                referenceLon = safetyState.referenceLon,
+                sosMessage = sosMessage,
+                onCallNumber = { phone ->
+                    SosActions.dialPhone(context, phone).onFailure {
+                        onMessage("No se pudo abrir el marcador telefónico")
+                    }
+                },
+                onSmsNumber = { phone ->
+                    SosActions.openSosSms(context, phone, sosMessage).onFailure {
+                        onMessage("No se encontró app de SMS")
+                    }
+                }
+            )
+
+            // 3. TARJETA BRÚJULA Y BACKTRACK (VOLVER AL INICIO)
             Card(
                 shape = RoundedCornerShape(24.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -628,6 +650,200 @@ fun MountainSafetySheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MountainRescuersDirectoryCard(
+    referenceLat: Double,
+    referenceLon: Double,
+    sosMessage: String,
+    onCallNumber: (String) -> Unit,
+    onSmsNumber: (String) -> Unit
+) {
+    val sortedZones = remember(referenceLat, referenceLon) {
+        MexicoRescueDirectory.zonesSortedByProximity(referenceLat, referenceLon)
+    }
+    val nearestZone = remember(referenceLat, referenceLon) {
+        MexicoRescueDirectory.findNearestZone(referenceLat, referenceLon)
+    }
+    var selectedZoneId by remember(sortedZones.firstOrNull()?.id) {
+        mutableStateOf(nearestZone?.id ?: sortedZones.first().id)
+    }
+    val selectedZone: MountainRescueZone = sortedZones.firstOrNull { it.id == selectedZoneId } ?: sortedZones.first()
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Call, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Column {
+                    Text(
+                        text = "Rescatistas por Montaña (México)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Números reales de rescate alpino y Protección Civil",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Chips de las montañas más peligrosas/exigentes de México
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                sortedZones.forEach { zone ->
+                    val isNear = nearestZone?.id == zone.id
+                    FilterChip(
+                        selected = selectedZone.id == zone.id,
+                        onClick = { selectedZoneId = zone.id },
+                        label = {
+                            val shortName = zone.mountainName.substringBefore(" (").substringBefore(" –")
+                            Text(if (isNear) "★ $shortName" else shortName)
+                        }
+                    )
+                }
+            }
+
+            // Encabezado de la montaña seleccionada
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selectedZone.mountainName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        Text(
+                            text = "${selectedZone.stateLabel} · ${selectedZone.altitudeLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                    if (nearestZone?.id == selectedZone.id) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.error
+                        ) {
+                            Text(
+                                text = "Cercana",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onError,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Lista de rescatistas con marcación directa y SMS SOS
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                selectedZone.contacts.forEach { contact ->
+                    RescueContactRow(
+                        contact = contact,
+                        onCall = { onCallNumber(contact.phoneDial) },
+                        onSms = { onSmsNumber(contact.phoneDial) }
+                    )
+                }
+            }
+
+            Text(
+                text = "Consejo: en cualquier incidente grave marca primero al 911 y comparte tus coordenadas UTM de arriba.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun RescueContactRow(
+    contact: RescueContact,
+    onCall: () -> Unit,
+    onSms: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = contact.organization,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = contact.role,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = contact.phoneDisplay,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            if (contact.supportsSms) {
+                IconButton(onClick = onSms) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "Enviar SMS SOS",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = onCall,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Llamar", fontWeight = FontWeight.Bold)
             }
         }
     }

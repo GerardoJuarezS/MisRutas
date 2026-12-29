@@ -13,3 +13,10 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+# Archivos privados de firma Release (NUNCA subir a repositorios públicos)
+keystore/
+*.jks
+*.keystore
+keystore.properties
+GUIA_FIRMA_RELEASE.md

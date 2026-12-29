@@ -3,6 +3,7 @@ package com.softjuarez.misrutas.ui.map
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
@@ -72,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +113,7 @@ fun MapScreen(
     onCenterMexico: () -> Unit,
     onStartGpsRecording: () -> Unit,
     onTogglePauseGps: () -> Unit,
+    onToggleBatterySaver: () -> Unit,
     onStopGpsRecording: () -> Unit,
     onDiscardGpsRecording: () -> Unit,
     onAddWaypoint: () -> Unit,
@@ -457,6 +462,7 @@ fun MapScreen(
                         safetyState = safetyState,
                         onOpenSafetySheet = onOpenSafetySheet,
                         onTogglePause = onTogglePauseGps,
+                        onToggleBatterySaver = onToggleBatterySaver,
                         onAddWaypoint = onAddWaypoint,
                         onAttachKmMedia = onAttachLiveKmMedia,
                         onStopAndSave = onStopGpsRecording,
@@ -492,6 +498,23 @@ fun MapScreen(
                     )
                 }
             }
+        }
+
+        // Pantalla OLED Negro Puro de Ahorro Extremo de Batería en Montaña
+        AnimatedVisibility(
+            visible = recordingState.isRecording && recordingState.isBatterySaverMode,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            AmoledBatterySaverOverlay(
+                state = recordingState,
+                safetyState = safetyState,
+                onExitBatterySaver = onToggleBatterySaver,
+                onTogglePause = onTogglePauseGps,
+                onAddWaypoint = onAddWaypoint,
+                onOpenSafetySheet = onOpenSafetySheet,
+                onStopAndSave = onStopGpsRecording
+            )
         }
     }
 }
@@ -697,6 +720,7 @@ private fun LiveRecordingDock(
     safetyState: MountainSafetyUiState,
     onOpenSafetySheet: () -> Unit,
     onTogglePause: () -> Unit,
+    onToggleBatterySaver: () -> Unit,
     onAddWaypoint: () -> Unit,
     onAttachKmMedia: (Int) -> Unit,
     onStopAndSave: () -> Unit,
@@ -738,11 +762,40 @@ private fun LiveRecordingDock(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                Text(
-                    text = state.accuracyMeters?.let { "GPS ±${it.toInt()} m" } ?: "Buscando señal…",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.clickable(onClick = onToggleBatterySaver)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.BatterySaver,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = "Ahorro OLED",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                    Text(
+                        text = state.accuracyMeters?.let { "±${it.toInt()}m" } ?: "GPS…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             Row(
@@ -1081,5 +1134,200 @@ private fun TelemetryColumn(label: String, value: String) {
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface
         )
+    }
+}
+
+/**
+ * Pantalla negra pura AMOLED (#000000) para ahorro extremo de batería en ascensos largos (6-10 h).
+ * Apaga píxeles OLED y reduce el muestreo GPS a 12 s / 8 m manteniendo acceso instantáneo a SOS.
+ */
+@Composable
+private fun AmoledBatterySaverOverlay(
+    state: LiveRecordingState,
+    safetyState: MountainSafetyUiState,
+    onExitBatterySaver: () -> Unit,
+    onTogglePause: () -> Unit,
+    onAddWaypoint: () -> Unit,
+    onOpenSafetySheet: () -> Unit,
+    onStopAndSave: () -> Unit
+) {
+    val accentMint = Color(0xFF5EF2A0)
+    val mutedWhite = Color(0xFFAAB8B0)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Encabezado mínimo
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.BatterySaver, contentDescription = null, tint = accentMint, modifier = Modifier.size(18.dp))
+                Text(
+                    text = "AHORRO MONTAÑA · GPS 12s",
+                    color = accentMint,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            OutlinedButton(
+                onClick = onExitBatterySaver,
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                Spacer(Modifier.width(6.dp))
+                Text("Ver mapa", color = Color.White)
+            }
+        }
+
+        // Métricas gigantes de alto contraste
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(22.dp)
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("DISTANCIA", color = mutedWhite, style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+                Text(
+                    text = GeoMath.formatDistance(state.distanceMeters),
+                    color = Color.White,
+                    style = MaterialTheme.typography.displayMedium,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("ALTITUD", color = mutedWhite, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                    Text(
+                        text = GeoMath.formatAltitude(state.currentAltitudeMeters),
+                        color = accentMint,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("DESNIVEL +", color = mutedWhite, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                    Text(
+                        text = GeoMath.formatElevationGain(state.elevationGainMeters),
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("TIEMPO", color = mutedWhite, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                    Text(
+                        text = GeoMath.formatDuration(state.elapsedMillis),
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("ATARDECER", color = mutedWhite, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                    Text(
+                        text = safetyState.solarInfo.formatMinutes(safetyState.solarInfo.sunsetMinutesOfDay),
+                        color = Color(0xFFFFB74D),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+
+            if (safetyState.isOffTrack) {
+                Text(
+                    text = "⚠️ FUERA DE RUTA · Toca SOS para brújula",
+                    color = Color(0xFFFF6B6B),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Controles esenciales en modo ahorro
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenSafetySheet,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.HealthAndSafety, contentDescription = null, tint = Color(0xFFFF6B6B))
+                    Spacer(Modifier.width(6.dp))
+                    Text("SOS / Brújula", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onAddWaypoint,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.AddLocationAlt, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text("+ Punto", color = Color.White)
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onTogglePause,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (state.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        contentDescription = null,
+                        tint = Color.White
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (state.isPaused) "Reanudar" else "Pausar", color = Color.White)
+                }
+                Button(
+                    onClick = onStopAndSave,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentMint,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Guardar", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }

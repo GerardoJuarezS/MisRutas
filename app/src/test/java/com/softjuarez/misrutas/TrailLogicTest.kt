@@ -10,6 +10,8 @@ import com.softjuarez.misrutas.network.SummitWeatherForecast
 import com.softjuarez.misrutas.offline.MexicoStateRegions
 import com.softjuarez.misrutas.offline.OfflineMapFormat
 import com.softjuarez.misrutas.offline.OfflineMapManager
+import com.softjuarez.misrutas.safety.MexicoRescueDirectory
+import com.softjuarez.misrutas.safety.MountainChecklist
 import com.softjuarez.misrutas.safety.MountainMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -160,5 +162,24 @@ class TrailLogicTest {
         assertTrue("Izta high altitude should take longer than Tepozteco", iztaPlan.estimatedMinutes > tepPlan.estimatedMinutes)
         assertTrue("Recommended water >= 1.0 L", iztaPlan.recommendedWaterLiters >= 1.0)
         assertEquals("Tormenta eléctrica", SummitWeatherForecast.weatherCodeToSpanish(95))
+    }
+
+    @Test
+    fun gearChecklistAdaptsToHighAltitudePeaks() {
+        val orizaba = MexicoTrailCatalog.featuredTrails.first { it.id == "mx-pico-orizaba" }
+        val tepozteco = MexicoTrailCatalog.featuredTrails.first { it.id == "mx-tepozteco" }
+        val oriItems = MountainChecklist.itemsForRoute(orizaba, MountainMath.estimateMountainPlan(orizaba))
+        val tepItems = MountainChecklist.itemsForRoute(tepozteco, MountainMath.estimateMountainPlan(tepozteco))
+        assertTrue("Orizaba includes technical gear", oriItems.any { it.id == "technical_gear" })
+        assertTrue("Tepozteco omits technical crampons", tepItems.none { it.id == "technical_gear" })
+    }
+
+    @Test
+    fun rescueDirectoryFindsNearestMexicanMountain() {
+        assertEquals("orizaba", MexicoRescueDirectory.findNearestZone(19.05, -97.27)?.id)
+        assertEquals("iztaccihuatl", MexicoRescueDirectory.findNearestZone(19.16, -98.64)?.id)
+        assertEquals("nevado_toluca", MexicoRescueDirectory.findNearestZone(19.11, -99.76)?.id)
+        assertEquals("malinche", MexicoRescueDirectory.findNearestZone(19.24, -98.03)?.id)
+        assertEquals("ajusco", MexicoRescueDirectory.findNearestZone(19.21, -99.26)?.id)
     }
 }

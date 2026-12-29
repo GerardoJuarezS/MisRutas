@@ -115,6 +115,16 @@ class TrailRecordingService : Service() {
                 TrailRecordingManager.resumeRecording()
                 updateNotification()
             }
+            ACTION_SET_BATTERY_SAVER -> {
+                val enabled = intent.getBooleanExtra(EXTRA_BATTERY_SAVER, false)
+                TrailRecordingManager.setBatterySaverMode(enabled)
+                if (isLocationRegistered) {
+                    runCatching { locationManager?.removeUpdates(locationListener) }
+                    isLocationRegistered = false
+                    registerLocationUpdates(batterySaver = enabled)
+                }
+                updateNotification()
+            }
             ACTION_STOP -> {
                 stopTracking()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -124,7 +134,7 @@ class TrailRecordingService : Service() {
         return START_STICKY
     }
 
-    private fun registerLocationUpdates() {
+    private fun registerLocationUpdates(batterySaver: Boolean = TrailRecordingManager.state.value.isBatterySaverMode) {
         if (isLocationRegistered) return
         val fineGranted = ContextCompat.checkSelfPermission(
             this,
@@ -137,12 +147,17 @@ class TrailRecordingService : Service() {
         if (!fineGranted && !coarseGranted) return
 
         val lm = locationManager ?: return
+        val gpsIntervalMs = if (batterySaver) 12_000L else 2_500L
+        val gpsMinDistM = if (batterySaver) 8f else 2f
+        val netIntervalMs = if (batterySaver) 25_000L else 5_000L
+        val netMinDistM = if (batterySaver) 15f else 5f
+
         runCatching {
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    2500L,
-                    2f,
+                    gpsIntervalMs,
+                    gpsMinDistM,
                     locationListener,
                     Looper.getMainLooper()
                 )
@@ -150,8 +165,8 @@ class TrailRecordingService : Service() {
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    5000L,
-                    5f,
+                    netIntervalMs,
+                    netMinDistM,
                     locationListener,
                     Looper.getMainLooper()
                 )
@@ -229,10 +244,20 @@ class TrailRecordingService : Service() {
         const val ACTION_START = "com.softjuarez.misrutas.ACTION_START_RECORDING"
         const val ACTION_PAUSE = "com.softjuarez.misrutas.ACTION_PAUSE_RECORDING"
         const val ACTION_RESUME = "com.softjuarez.misrutas.ACTION_RESUME_RECORDING"
+        const val ACTION_SET_BATTERY_SAVER = "com.softjuarez.misrutas.ACTION_SET_BATTERY_SAVER"
         const val ACTION_STOP = "com.softjuarez.misrutas.ACTION_STOP_RECORDING"
+        const val EXTRA_BATTERY_SAVER = "extra_battery_saver"
 
         private const val CHANNEL_ID = "trail_recording_channel"
         private const val NOTIFICATION_ID = 4102
+
+        fun setBatterySaver(context: Context, enabled: Boolean) {
+            val intent = Intent(context, TrailRecordingService::class.java).apply {
+                action = ACTION_SET_BATTERY_SAVER
+                putExtra(EXTRA_BATTERY_SAVER, enabled)
+            }
+            context.startService(intent)
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, TrailRecordingService::class.java).apply {

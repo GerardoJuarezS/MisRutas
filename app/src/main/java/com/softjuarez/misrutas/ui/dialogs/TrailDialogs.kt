@@ -19,7 +19,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.Backpack
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudOff
@@ -28,7 +30,9 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterHdr
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Hiking
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Landscape
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
@@ -51,6 +55,7 @@ import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -83,6 +88,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -101,7 +107,11 @@ import com.softjuarez.misrutas.offline.OfflineDownloadProgress
 import com.softjuarez.misrutas.offline.OfflineMapManager
 import com.softjuarez.misrutas.offline.RouteCorridorEstimate
 import com.softjuarez.misrutas.safety.DaylightSafetyStatus
+import com.softjuarez.misrutas.safety.GearChecklistItem
+import com.softjuarez.misrutas.safety.MexicoRescueDirectory
+import com.softjuarez.misrutas.safety.MountainChecklist
 import com.softjuarez.misrutas.safety.MountainMath
+import com.softjuarez.misrutas.safety.SosActions
 import com.softjuarez.misrutas.ui.components.DifficultyBadge
 import com.softjuarez.misrutas.ui.components.ElevationProfileChart
 import com.softjuarez.misrutas.ui.components.StatMiniChip
@@ -350,6 +360,8 @@ fun RouteDetailSheet(
     summitWeather: SummitWeatherForecast?,
     isLoadingWeather: Boolean,
     weatherError: String?,
+    checkedGearIds: Set<String>,
+    onToggleGearItem: (String) -> Unit,
     onRefreshWeather: () -> Unit,
     onDownloadRouteOffline: (MapLayerType) -> Unit,
     onCancelOfflineDownload: () -> Unit,
@@ -534,6 +546,20 @@ fun RouteDetailSheet(
                 onDownload = onDownloadRouteOffline,
                 onCancel = onCancelOfflineDownload
             )
+
+            // Checklist Inteligente de Mochila + Guía de Mal de Altura (> 3,000 m)
+            val gearItems = remember(route.id, mountainPlan.recommendedWaterLiters) {
+                MountainChecklist.itemsForRoute(route, mountainPlan)
+            }
+            SmartGearChecklistCard(
+                items = gearItems,
+                checkedIds = checkedGearIds,
+                maxAltitudeMeters = route.maxAltitudeMeters,
+                onToggleItem = onToggleGearItem
+            )
+
+            // Teléfonos de rescatistas específicos de esta montaña (marcación directa)
+            RouteLocalRescueCard(route = route)
 
             // Notas, mejor temporada y consejos
             if (route.notes.isNotBlank() || route.bestSeason.isNotBlank() || route.tips.isNotBlank()) {
@@ -1113,6 +1139,236 @@ private fun RouteCorridorOfflineCard(
     }
 }
 
+@Composable
+private fun SmartGearChecklistCard(
+    items: List<GearChecklistItem>,
+    checkedIds: Set<String>,
+    maxAltitudeMeters: Double?,
+    onToggleItem: (String) -> Unit
+) {
+    val doneCount = items.count { it.id in checkedIds }
+    val showAltitudeGuide = (maxAltitudeMeters ?: 0.0) >= 3000.0
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Backpack, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = "Checklist de Mochila",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (doneCount == items.size && items.isNotEmpty()) {
+                        DifficultyEasy.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    }
+                ) {
+                    Text(
+                        text = "$doneCount / ${items.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (doneCount == items.size && items.isNotEmpty()) {
+                            DifficultyEasy
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            items.forEach { item ->
+                val checked = item.id in checkedIds
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleItem(item.id) }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { onToggleItem(item.id) }
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (item.isHighAltitude) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (checked) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        Text(
+                            text = item.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (showAltitudeGuide) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.HealthAndSafety,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Alerta Mal Agudo de Montaña (+3,000 m)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        MountainChecklist.altitudeSicknessWarnings.forEach { line ->
+                            Text(
+                                text = "• $line",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteLocalRescueCard(route: TrailRoute) {
+    val context = LocalContext.current
+    val anchor = route.points.firstOrNull()
+    val matchedZone = remember(route.id, anchor?.latitude, anchor?.longitude) {
+        anchor?.let { MexicoRescueDirectory.findNearestZone(it.latitude, it.longitude) }
+    }
+    val contacts = matchedZone?.contacts ?: MexicoRescueDirectory.nationalContacts
+    val title = if (matchedZone != null) {
+        "Rescatistas · ${matchedZone.mountainName}"
+    } else {
+        "Rescate de Emergencia (México)"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.42f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Call, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Column {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        text = "Toca para abrir el marcador telefónico al instante",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                    )
+                }
+            }
+
+            contacts.forEach { contact ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { SosActions.dialPhone(context, contact.phoneDial) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = contact.organization,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = contact.role,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = contact.phoneDisplay,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Icon(
+                                Icons.Rounded.Call,
+                                contentDescription = "Llamar",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapLayerAndSettingsSheet(
@@ -1123,6 +1379,7 @@ fun MapLayerAndSettingsSheet(
     onDismiss: () -> Unit,
     onSelectMapLayer: (MapLayerType) -> Unit,
     onOpenOfflineMaps: () -> Unit,
+    onOpenAboutAndCredits: () -> Unit,
     onSelectRouteAvatar: (RouteAvatar) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
@@ -1419,11 +1676,40 @@ fun MapLayerAndSettingsSheet(
                 }
             }
 
-            Text(
-                text = "Mapas 100% libres y gratuitos gracias a OpenStreetMap, OpenTopoMap, CyclOSM y Nominatim. Sin anuncios ni costos.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        onDismiss()
+                        onOpenAboutAndCredits()
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Acerca de Mis Rutas y Créditos",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Gerardo Juárez (@gjsalmoran) · Licencias Open Source y Aviso de Seguridad",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
     }
 }

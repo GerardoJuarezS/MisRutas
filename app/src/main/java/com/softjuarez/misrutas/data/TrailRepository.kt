@@ -19,7 +19,8 @@ data class AppPreferences(
     val emergencyContactPhone: String = "",
     val offTrackAlertEnabled: Boolean = true,
     val offTrackThresholdMeters: Int = 50,
-    val activeOfflineMapFileName: String? = null
+    val activeOfflineMapFileName: String? = null,
+    val hasAcceptedSafetyDisclaimer: Boolean = false
 )
 
 class TrailRepository(private val context: Context) {
@@ -41,6 +42,7 @@ class TrailRepository(private val context: Context) {
         val offTrackEnabled = prefs.getBoolean("off_track_alert_enabled", true)
         val offTrackThreshold = prefs.getInt("off_track_threshold_m", 50)
         val activeOfflineMap = prefs.getString("active_offline_map_file", null)
+        val acceptedDisclaimer = prefs.getBoolean("accepted_safety_disclaimer_v1", false)
         return AppPreferences(
             dynamicColor = dynamic,
             themeMode = themeMode,
@@ -50,7 +52,8 @@ class TrailRepository(private val context: Context) {
             emergencyContactPhone = contactPhone,
             offTrackAlertEnabled = offTrackEnabled,
             offTrackThresholdMeters = offTrackThreshold,
-            activeOfflineMapFileName = activeOfflineMap
+            activeOfflineMapFileName = activeOfflineMap,
+            hasAcceptedSafetyDisclaimer = acceptedDisclaimer
         )
     }
 
@@ -65,7 +68,16 @@ class TrailRepository(private val context: Context) {
             .putBoolean("off_track_alert_enabled", appPrefs.offTrackAlertEnabled)
             .putInt("off_track_threshold_m", appPrefs.offTrackThresholdMeters)
             .putString("active_offline_map_file", appPrefs.activeOfflineMapFileName)
+            .putBoolean("accepted_safety_disclaimer_v1", appPrefs.hasAcceptedSafetyDisclaimer)
             .apply()
+    }
+
+    fun loadChecklistState(routeId: String): Set<String> {
+        return prefs.getStringSet("checklist_$routeId", emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun saveChecklistState(routeId: String, checkedIds: Set<String>) {
+        prefs.edit().putStringSet("checklist_$routeId", checkedIds).apply()
     }
 
     suspend fun loadSavedRoutes(): List<TrailRoute> = withContext(Dispatchers.IO) {

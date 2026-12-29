@@ -145,6 +145,7 @@ data class MisRutasUiState(
     val detailWeather: SummitWeatherForecast? = null,
     val isLoadingDetailWeather: Boolean = false,
     val detailWeatherError: String? = null,
+    val detailChecklistCheckedIds: Set<String> = emptySet(),
     val snackbarMessage: String? = null
 )
 
@@ -477,6 +478,12 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(preferences = updated) }
     }
 
+    fun acceptSafetyDisclaimer() {
+        val updated = _uiState.value.preferences.copy(hasAcceptedSafetyDisclaimer = true)
+        repository.savePreferences(updated)
+        _uiState.update { it.copy(preferences = updated) }
+    }
+
     // --- Módulo de Seguridad y Modo Montaña ---
 
     fun updateEmergencyContact(name: String, phone: String) {
@@ -762,6 +769,15 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
         } else {
             TrailRecordingService.pause(context)
         }
+    }
+
+    fun toggleBatterySaverMode(context: Context) {
+        val next = !recordingState.value.isBatterySaverMode
+        TrailRecordingService.setBatterySaver(context, next)
+        showMessage(
+            if (next) "Modo Ahorro Montaña activo · Pantalla OLED y GPS cada 12s"
+            else "Modo normal restaurado · GPS cada 2.5s"
+        )
     }
 
     fun requestStopGpsRecording(context: Context) {
@@ -1311,14 +1327,23 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openRouteDetail(route: TrailRoute) {
+        val checked = repository.loadChecklistState(route.id)
         _uiState.update {
             it.copy(
                 detailRoute = route,
                 detailWeather = null,
-                detailWeatherError = null
+                detailWeatherError = null,
+                detailChecklistCheckedIds = checked
             )
         }
         loadRouteSummitWeather(route)
+    }
+
+    fun toggleRouteChecklistItem(routeId: String, itemId: String) {
+        val current = _uiState.value.detailChecklistCheckedIds
+        val updated = if (itemId in current) current - itemId else current + itemId
+        repository.saveChecklistState(routeId, updated)
+        _uiState.update { it.copy(detailChecklistCheckedIds = updated) }
     }
 
     fun loadRouteSummitWeather(route: TrailRoute) {

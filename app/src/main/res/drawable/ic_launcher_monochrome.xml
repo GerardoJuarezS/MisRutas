@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Silueta limpia de montaña con trazo de sendero para íconos temáticos Material You -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M21,79 L40,48 L47,58 L54,32 L72,56 L77,49 L87,79 Z
+            M37,79 C43,72 60,72 59,65 C58,59 46,60 47,54 C48,49 53,48 54,42
+            L56.8,43 C56,50 51,51 50.2,54.5 C49.5,57.5 61.5,57.2 62.5,65.2 C63.5,74.5 45.5,75.5 41.2,79 Z" />
+
+    <!-- Baliza GPS sobre la cumbre -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,26m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0" />
+</vector>

@@ -15,7 +15,9 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.VibrationEffect
+import android.os.Vibrator
 import android.os.VibratorManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -409,8 +411,11 @@ object SosActions {
         context.startActivity(chooser)
     }
 
-    fun dial911(context: Context): Result<Unit> = runCatching {
-        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:911")).apply {
+    fun dial911(context: Context): Result<Unit> = dialPhone(context, "911")
+
+    fun dialPhone(context: Context, phoneNumber: String): Result<Unit> = runCatching {
+        val clean = phoneNumber.replace(Regex("[^0-9+]"), "")
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
@@ -423,14 +428,20 @@ object SosActions {
 
     fun vibrateAlert(context: Context, urgent: Boolean) {
         runCatching {
-            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager ?: return
-            val vibrator = vm.defaultVibrator
             val pattern = if (urgent) {
                 longArrayOf(0, 260, 140, 260, 140, 420)
             } else {
                 longArrayOf(0, 200, 120, 200)
             }
-            vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            val effect = VibrationEffect.createWaveform(pattern, -1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator?.vibrate(effect)
+            } else {
+                @Suppress("DEPRECATION")
+                val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                vibrator?.vibrate(effect)
+            }
         }
     }
 }

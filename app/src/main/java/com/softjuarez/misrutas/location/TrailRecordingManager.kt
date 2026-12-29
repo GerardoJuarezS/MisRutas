@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 data class LiveRecordingState(
     val isRecording: Boolean = false,
     val isPaused: Boolean = false,
+    val isBatterySaverMode: Boolean = false,
     val points: List<TrackPoint> = emptyList(),
     val waypoints: List<TrailWaypoint> = emptyList(),
     val milestoneMedia: List<MilestoneMedia> = emptyList(),
@@ -64,6 +65,10 @@ object TrailRecordingManager {
         if (!current.isRecording || !current.isPaused) return
         activeSegmentStartMillis = System.currentTimeMillis()
         _state.update { it.copy(isPaused = false) }
+    }
+
+    fun setBatterySaverMode(enabled: Boolean) {
+        _state.update { it.copy(isBatterySaverMode = enabled) }
     }
 
     fun tickTimer() {

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,7 +40,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.softjuarez.misrutas.data.GpxHelper
 import com.softjuarez.misrutas.data.TrailRoute
+import com.softjuarez.misrutas.ui.dialogs.AboutAndCreditsSheet
 import com.softjuarez.misrutas.ui.dialogs.AddWaypointDialog
+import com.softjuarez.misrutas.ui.dialogs.FirstLaunchSafetyDisclaimerDialog
 import com.softjuarez.misrutas.ui.dialogs.MapLayerAndSettingsSheet
 import com.softjuarez.misrutas.ui.dialogs.RouteDetailSheet
 import com.softjuarez.misrutas.ui.dialogs.SaveDraftDialog
@@ -82,8 +85,13 @@ class MainActivity : ComponentActivity() {
         return when (intent.action) {
             Intent.ACTION_VIEW -> intent.data ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             Intent.ACTION_SEND -> {
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+                }
+                streamUri ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             }
             else -> null
         }
@@ -105,6 +113,7 @@ fun MisRutasApp(
     var showLayersAndSettings by remember { mutableStateOf(false) }
     var showOfflineMapsSheet by remember { mutableStateOf(false) }
     var showSafetySheet by remember { mutableStateOf(false) }
+    var showAboutCreditsSheet by remember { mutableStateOf(false) }
 
     var hasLocationPermission by remember {
         mutableStateOf(checkLocationPermission(context))
@@ -170,7 +179,7 @@ fun MisRutasApp(
             val perms = buildList {
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
                 add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                if (requestNotificationToo) {
+                if (requestNotificationToo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     add(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
@@ -265,6 +274,7 @@ fun MisRutasApp(
                             }
                         },
                         onTogglePauseGps = { viewModel.togglePauseGpsRecording(context) },
+                        onToggleBatterySaver = { viewModel.toggleBatterySaverMode(context) },
                         onStopGpsRecording = { viewModel.requestStopGpsRecording(context) },
                         onDiscardGpsRecording = { viewModel.discardGpsRecording(context) },
                         onAddWaypoint = { viewModel.openAddWaypointDialog() },
@@ -365,6 +375,8 @@ fun MisRutasApp(
                 summitWeather = uiState.detailWeather,
                 isLoadingWeather = uiState.isLoadingDetailWeather,
                 weatherError = uiState.detailWeatherError,
+                checkedGearIds = uiState.detailChecklistCheckedIds,
+                onToggleGearItem = { itemId -> viewModel.toggleRouteChecklistItem(route.id, itemId) },
                 onRefreshWeather = { viewModel.loadRouteSummitWeather(route) },
                 onDownloadRouteOffline = { layer -> viewModel.downloadRouteCorridorOffline(route, layer) },
                 onCancelOfflineDownload = viewModel::cancelOfflineMapTransfer,
@@ -461,10 +473,25 @@ fun MisRutasApp(
                     viewModel.refreshOfflineMaps()
                     showOfflineMapsSheet = true
                 },
+                onOpenAboutAndCredits = { showAboutCreditsSheet = true },
                 onSelectRouteAvatar = viewModel::setRouteAvatar,
                 onToggleDynamicColor = viewModel::setDynamicColor,
                 onSelectThemeMode = viewModel::setThemeMode,
                 onClearTileCache = viewModel::clearMapCache
+            )
+        }
+
+        // Hoja de Acerca de, Créditos (Gerardo Juárez @gjsalmoran) y Licencias Open-Source
+        if (showAboutCreditsSheet) {
+            AboutAndCreditsSheet(
+                onDismiss = { showAboutCreditsSheet = false }
+            )
+        }
+
+        // Aviso de seguridad en montaña la primera vez que se abre la app
+        if (!uiState.preferences.hasAcceptedSafetyDisclaimer) {
+            FirstLaunchSafetyDisclaimerDialog(
+                onAccept = viewModel::acceptSafetyDisclaimer
             )
         }
     }

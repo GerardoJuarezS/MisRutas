@@ -53,9 +53,10 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
+                <data android:host="*" />
                 <data android:mimeType="*/*" />
-                <data android:pathSuffix=".gpx" />
-                <data android:pathSuffix=".GPX" />
+                <data android:pathPattern=".*\\.gpx" />
+                <data android:pathPattern=".*\\.GPX" />
             </intent-filter>
 
             <!-- Recibir / Exportar archivos .GPX compartidos hacia Mis Rutas desde otras apps -->
