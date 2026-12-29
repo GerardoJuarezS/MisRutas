@@ -6,6 +6,7 @@ import com.softjuarez.misrutas.data.MEXICAN_STATES
 import com.softjuarez.misrutas.data.MexicoBounds
 import com.softjuarez.misrutas.data.MexicoTrailCatalog
 import com.softjuarez.misrutas.data.TrackPoint
+import com.softjuarez.misrutas.offline.MexicoStateRegions
 import com.softjuarez.misrutas.offline.OfflineMapFormat
 import com.softjuarez.misrutas.offline.OfflineMapManager
 import com.softjuarez.misrutas.safety.MountainMath
@@ -135,5 +136,17 @@ class TrailLogicTest {
         assertEquals(OfflineMapFormat.MBTILES_ARCHIVE, OfflineMapManager.detectFormat("izta_popo.mbtiles"))
         assertEquals(OfflineMapFormat.SQLITE_ARCHIVE, OfflineMapManager.detectFormat("nevado.sqlite"))
         assertEquals("360.0 MB", OfflineMapManager.formatBytes(360L * 1024L * 1024L))
+    }
+
+    @Test
+    fun all32MexicanStatesHaveValidBoundsAndReasonableEstimates() {
+        assertEquals(32, MexicoStateRegions.allStates.size)
+        MexicoStateRegions.allStates.forEach { state ->
+            assertTrue("${state.name} north > south", state.north > state.south)
+            assertTrue("${state.name} east > west", state.east > state.west)
+            val est = MexicoStateRegions.estimateDownload(state, highDetail = true)
+            assertTrue("${state.name} tileCount > 0", est.tileCount > 0)
+            assertTrue("${state.name} tileCount <= 1100", est.tileCount <= 1100)
+        }
     }
 }

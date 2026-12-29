@@ -1,10 +1,18 @@
 package com.softjuarez.misrutas.offline
 
+import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.softjuarez.misrutas.data.MapLayerType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -30,6 +38,16 @@ data class LocalOfflineMap(
 ) {
     val file: File get() = File(filePath)
 }
+
+data class MbtilesMetadataInfo(
+    val name: String?,
+    val minZoom: Int,
+    val maxZoom: Int,
+    val west: Double?,
+    val south: Double?,
+    val east: Double?,
+    val north: Double?
+)
 
 data class OfflineDownloadProgress(
     val itemId: String,
@@ -81,9 +99,14 @@ class OfflineMapManager(private val context: Context) {
             ?.filter { it.isFile && !it.name.endsWith(".tmp") }
             ?.mapNotNull { file ->
                 val format = detectFormat(file.name) ?: return@mapNotNull null
+                val metaName = if (format == OfflineMapFormat.MBTILES_ARCHIVE) {
+                    readMbtilesMetadata(file)?.name?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 LocalOfflineMap(
                     fileName = file.name,
-                    displayName = cleanDisplayName(file.name),
+                    displayName = metaName ?: cleanDisplayName(file.name),
                     filePath = file.absolutePath,
                     format = format,
                     sizeBytes = file.length(),
@@ -102,6 +125,233 @@ class OfflineMapManager(private val context: Context) {
     suspend fun deleteLocalMap(fileName: String): Boolean = withContext(Dispatchers.IO) {
         val target = File(offlineDir, fileName)
         runCatching { target.delete() }.getOrDefault(false)
+    }
+
+    /**
+     * Descarga y empaqueta un mapa offline en formato estándar .mbtiles (SQLite)
+     * exclusivamente para un Estado de México con el estilo de mapa elegido.
+     */
+    suspend fun downloadMexicanStateMbtiles(
+        state: MexicoStateRegion,
+        mapLayer: MapLayerType,
+        highDetail: Boolean,
+        onProgress: (OfflineDownloadProgress) -> Unit
+    ): Result<LocalOfflineMap> = withContext(Dispatchers.IO) {
+        runCatching {
+            val estimate = MexicoStateRegions.estimateDownload(state, highDetail)
+            val detailSuffix = if (highDetail) "detalle" else "ligero"
+            val fileName = "${state.id}_${mapLayer.id}_$detailSuffix.mbtiles"
+            val destFile = File(offlineDir, fileName)
+            val tmpFile = File(offlineDir, "$fileName.tmp")
+            if (tmpFile.exists()) tmpFile.delete()
+
+            val tileCoords = buildList {
+                for (z in estimate.minZoom..estimate.maxZoom) {
+                    val minX = MexicoStateRegions.lonToTileX(state.west, z)
+                    val maxX = MexicoStateRegions.lonToTileX(state.east, z)
+                    val minY = MexicoStateRegions.latToTileY(state.north, z)
+                    val maxY = MexicoStateRegions.latToTileY(state.south, z)
+                    for (x in minX..maxX) {
+                        for (y in minY..maxY) {
+                            add(Triple(z, x, y))
+                        }
+                    }
+                }
+            }
+
+            val totalTiles = tileCoords.size.coerceAtLeast(1)
+            val title = "${state.name} (${mapLayer.title})"
+            onProgress(
+                OfflineDownloadProgress(
+                    itemId = state.id,
+                    title = title,
+                    downloadedBytes = 0L,
+                    totalBytes = totalTiles.toLong(),
+                    statusText = "Preparando $totalTiles mosaicos (Z ${estimate.minZoom}–${estimate.maxZoom})…"
+                )
+            )
+
+            val db = SQLiteDatabase.openOrCreateDatabase(tmpFile, null)
+            try {
+                db.execSQL("CREATE TABLE IF NOT EXISTS metadata (name TEXT, value TEXT);")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS tiles (" +
+                        "zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS tile_index ON tiles (zoom_level, tile_column, tile_row);"
+                )
+
+                val metaPairs = listOf(
+                    "name" to "${state.name} · ${mapLayer.title}",
+                    "type" to "baselayer",
+                    "version" to "1.3",
+                    "description" to "Mapa offline de ${state.name}, México (${mapLayer.attribution})",
+                    "format" to if (mapLayer == MapLayerType.SATELLITE) "jpg" else "png",
+                    "bounds" to String.format(
+                        Locale.US,
+                        "%.5f,%.5f,%.5f,%.5f",
+                        state.west,
+                        state.south,
+                        state.east,
+                        state.north
+                    ),
+                    "center" to String.format(
+                        Locale.US,
+                        "%.5f,%.5f,%d",
+                        state.centerLon,
+                        state.centerLat,
+                        (estimate.minZoom + 2).coerceAtMost(estimate.maxZoom)
+                    ),
+                    "minzoom" to estimate.minZoom.toString(),
+                    "maxzoom" to estimate.maxZoom.toString()
+                )
+                metaPairs.forEach { (k, v) ->
+                    db.insert(
+                        "metadata",
+                        null,
+                        ContentValues().apply {
+                            put("name", k)
+                            put("value", v)
+                        }
+                    )
+                }
+
+                // Descarga en lotes corteses (máximo 4 hilos paralelos) y guarda en SQLite por transacción
+                val semaphore = Semaphore(4)
+                var processed = 0
+                var savedCount = 0
+                var totalBytesDownloaded = 0L
+
+                val chunks = tileCoords.chunked(24)
+                for (chunk in chunks) {
+                    coroutineContext.ensureActive()
+                    val downloadedBatch = coroutineScope {
+                        chunk.map { (z, x, y) ->
+                            async {
+                                semaphore.withPermit {
+                                    coroutineContext.ensureActive()
+                                    val bytes = fetchTileBytes(mapLayer, z, x, y)
+                                    Triple(z, x, y) to bytes
+                                }
+                            }
+                        }.awaitAll()
+                    }
+
+                    db.beginTransaction()
+                    try {
+                        downloadedBatch.forEach { (coord, bytes) ->
+                            processed++
+                            if (bytes != null && bytes.isNotEmpty()) {
+                                val (z, x, y) = coord
+                                // Estándar MBTiles 1.3 usa eje Y invertido (TMS)
+                                val tmsRow = (1 shl z) - 1 - y
+                                val cv = ContentValues().apply {
+                                    put("zoom_level", z)
+                                    put("tile_column", x)
+                                    put("tile_row", tmsRow)
+                                    put("tile_data", bytes)
+                                }
+                                db.insertWithOnConflict("tiles", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                                savedCount++
+                                totalBytesDownloaded += bytes.size
+                            }
+                        }
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+
+                    onProgress(
+                        OfflineDownloadProgress(
+                            itemId = state.id,
+                            title = title,
+                            downloadedBytes = processed.toLong(),
+                            totalBytes = totalTiles.toLong(),
+                            statusText = "$processed / $totalTiles mosaicos · ${formatBytes(totalBytesDownloaded)}"
+                        )
+                    )
+                }
+
+                require(savedCount > 0) {
+                    "No se pudieron descargar mosaicos. Verifica tu conexión a internet."
+                }
+            } finally {
+                runCatching { db.close() }
+            }
+
+            if (destFile.exists()) destFile.delete()
+            if (!tmpFile.renameTo(destFile)) {
+                tmpFile.copyTo(destFile, overwrite = true)
+                tmpFile.delete()
+            }
+
+            LocalOfflineMap(
+                fileName = destFile.name,
+                displayName = "${state.name} (${mapLayer.title})",
+                filePath = destFile.absolutePath,
+                format = OfflineMapFormat.MBTILES_ARCHIVE,
+                sizeBytes = destFile.length(),
+                lastModifiedMillis = destFile.lastModified()
+            )
+        }
+    }
+
+    private fun fetchTileBytes(layer: MapLayerType, z: Int, x: Int, y: Int): ByteArray? {
+        val server = listOf("a", "b", "c")[(x + y).mod(3)]
+        val urlStr = when (layer) {
+            MapLayerType.SATELLITE ->
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
+            MapLayerType.OPEN_TOPO_MAP ->
+                "https://$server.tile.opentopomap.org/$z/$x/$y.png"
+            MapLayerType.OSM_STANDARD ->
+                "https://tile.openstreetmap.org/$z/$x/$y.png"
+            MapLayerType.CYCLOSM_TRAILS ->
+                "https://$server.tile-cyclosm.openstreetmap.fr/cyclosm/$z/$x/$y.png"
+        }
+        return runCatching {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("User-Agent", "com.softjuarez.misrutas/1.0 (Android; Senderismo Mexico)")
+            }
+            try {
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
+                conn.inputStream.use { it.readBytes() }
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    fun readMbtilesMetadata(file: File): MbtilesMetadataInfo? {
+        if (!file.exists()) return null
+        return runCatching {
+            val db = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            try {
+                val map = mutableMapOf<String, String>()
+                db.rawQuery("SELECT name, value FROM metadata", null).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val k = cursor.getString(0)?.lowercase(Locale.US) ?: continue
+                        val v = cursor.getString(1) ?: continue
+                        map[k] = v
+                    }
+                }
+                val boundsParts = map["bounds"]?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }
+                MbtilesMetadataInfo(
+                    name = map["name"],
+                    minZoom = map["minzoom"]?.toIntOrNull() ?: 6,
+                    maxZoom = map["maxzoom"]?.toIntOrNull() ?: 14,
+                    west = boundsParts?.getOrNull(0),
+                    south = boundsParts?.getOrNull(1),
+                    east = boundsParts?.getOrNull(2),
+                    north = boundsParts?.getOrNull(3)
+                )
+            } finally {
+                db.close()
+            }
+        }.getOrNull()
     }
 
     /**

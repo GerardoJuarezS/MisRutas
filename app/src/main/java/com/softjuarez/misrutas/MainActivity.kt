@@ -418,16 +418,18 @@ fun MisRutasApp(
             )
         }
 
-        // Hoja de gestión de Mapas Offline (.map Mapsforge / .zip OpenAndroMaps / .mbtiles)
+        // Hoja de gestión de Mapas Offline (por Estado de México, Mapsforge .map, .zip, .mbtiles)
         if (showOfflineMapsSheet) {
             OfflineMapsSheet(
                 localMaps = uiState.localOfflineMaps,
                 activeOfflineMap = uiState.activeOfflineMap,
+                defaultLayer = uiState.preferences.mapLayer,
                 catalogPackages = viewModel.offlineCatalogPackages,
                 downloadProgress = uiState.offlineDownloadProgress,
                 onDismiss = { showOfflineMapsSheet = false },
                 onActivateOfflineMap = viewModel::activateOfflineMap,
                 onDeleteOfflineMap = viewModel::deleteOfflineMap,
+                onDownloadStateMap = viewModel::downloadStateOfflineMap,
                 onDownloadCatalogPackage = viewModel::downloadOfflinePackage,
                 onCancelDownload = viewModel::cancelOfflineMapTransfer,
                 onImportOfflineUri = viewModel::importOfflineMapUri

@@ -31,6 +31,7 @@ import com.softjuarez.misrutas.location.TrailRecordingService
 import com.softjuarez.misrutas.network.MexicoNominatimSearch
 import com.softjuarez.misrutas.network.MexicoPlaceResult
 import com.softjuarez.misrutas.offline.LocalOfflineMap
+import com.softjuarez.misrutas.offline.MexicoStateRegion
 import com.softjuarez.misrutas.offline.OfflineCatalogPackage
 import com.softjuarez.misrutas.offline.OfflineDownloadProgress
 import com.softjuarez.misrutas.offline.OfflineMapManager
@@ -294,6 +295,44 @@ class MisRutasViewModel(application: Application) : AndroidViewModel(application
                     "Mapa en modo Online (${updated.mapLayer.title})"
                 }
             )
+        }
+    }
+
+    fun downloadStateOfflineMap(
+        state: MexicoStateRegion,
+        layer: MapLayerType,
+        highDetail: Boolean
+    ) {
+        if (offlineDownloadJob?.isActive == true) return
+        offlineDownloadJob = viewModelScope.launch {
+            val result = offlineMapManager.downloadMexicanStateMbtiles(
+                state = state,
+                mapLayer = layer,
+                highDetail = highDetail
+            ) { progress ->
+                _uiState.update { it.copy(offlineDownloadProgress = progress) }
+            }
+            result.onSuccess { localMap ->
+                val maps = offlineMapManager.listLocalMaps()
+                val updatedPrefs = _uiState.value.preferences.copy(activeOfflineMapFileName = localMap.fileName)
+                repository.savePreferences(updatedPrefs)
+                _uiState.update {
+                    it.copy(
+                        preferences = updatedPrefs,
+                        localOfflineMaps = maps,
+                        activeOfflineMap = localMap,
+                        offlineDownloadProgress = null,
+                        snackbarMessage = "Mapa offline de ${state.name} guardado y activado (${OfflineMapManager.formatBytes(localMap.sizeBytes)})"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        offlineDownloadProgress = null,
+                        snackbarMessage = "No se pudo descargar ${state.name}: ${err.localizedMessage ?: "verifica tu conexión"}"
+                    )
+                }
+            }
         }
     }
 

@@ -36,6 +36,7 @@ import com.softjuarez.misrutas.data.TrailWaypoint
 import com.softjuarez.misrutas.network.MexicoPlaceResult
 import com.softjuarez.misrutas.offline.LocalOfflineMap
 import com.softjuarez.misrutas.offline.OfflineMapFormat
+import com.softjuarez.misrutas.offline.OfflineMapManager
 import com.softjuarez.misrutas.ui.components.AvatarCanvasDrawer
 import com.softjuarez.misrutas.viewmodel.MapCameraCommand
 import org.osmdroid.events.MapEventsReceiver
@@ -333,6 +334,11 @@ fun OsmTrailMapView(
                             SimpleRegisterReceiver(context.applicationContext),
                             arrayOf(activeOfflineMap.file)
                         )
+                        val meta = if (activeOfflineMap.format == OfflineMapFormat.MBTILES_ARCHIVE) {
+                            OfflineMapManager(context).readMbtilesMetadata(activeOfflineMap.file)
+                        } else {
+                            null
+                        }
                         mapView.setUseDataConnection(false)
                         mapView.tileProvider = offlineProvider
                         val sourceName = offlineProvider.archives
@@ -341,6 +347,25 @@ fun OsmTrailMapView(
                             ?.firstOrNull()
                         if (!sourceName.isNullOrBlank()) {
                             mapView.setTileSource(FileBasedTileSource.getSource(sourceName))
+                        } else {
+                            val minZ = meta?.minZoom ?: 6
+                            val maxZ = meta?.maxZoom ?: 14
+                            mapView.setTileSource(
+                                XYTileSource(
+                                    "mbtiles_local",
+                                    minZ,
+                                    maxZ,
+                                    256,
+                                    ".png",
+                                    arrayOf()
+                                )
+                            )
+                        }
+                        if (meta?.north != null && meta.south != null && meta.east != null && meta.west != null) {
+                            val bbox = BoundingBox(meta.north, meta.east, meta.south, meta.west)
+                            mapView.post {
+                                runCatching { mapView.zoomToBoundingBox(bbox, true, 64) }
+                            }
                         }
                     }
                 }
